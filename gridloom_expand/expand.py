@@ -1,7 +1,31 @@
-"""Single-year economic expansion of generators and transmission on representative days."""
-import numpy as np, pandas as pd
-from gridloom_dispatch.lp import LP
-from gridloom_dispatch.case import crf, num, CAL
+"""Expansion drivers: single year, perfect-foresight multi-year, rolling (myopic) multi-year, and the
+post-build chronological full-year PCM check."""
+import os, time, pickle, numpy as np, pandas as pd
+from gridloom_dispatch.case import Case as _Base, CAL
+from . import engine as E
+
+DEFAULT_SCENARIOS={'deterministic':[('central',1.0,1.0,1.0)]}
+
+class Case(_Base):
+    """gridloom-dispatch case folder plus optional growth.csv (year, factor on peak) and scenarios.csv
+    (basis, name, load_factor, hydro_factor, prob)."""
+    def __init__(s,path):
+        super().__init__(path)
+        g=os.path.join(path,'growth.csv'); sc=os.path.join(path,'scenarios.csv')
+        s.growth=pd.read_csv(g).set_index('year').factor if os.path.exists(g) else None
+        s.scenarios=dict(DEFAULT_SCENARIOS)
+        if os.path.exists(sc):
+            for bname,d in pd.read_csv(sc).groupby('basis'):
+                s.scenarios[bname]=[(r.name,float(r.load_factor),float(r.hydro_factor),float(r.prob)) for r in d.itertuples()]
+        for bname,v in s.scenarios.items():
+            if abs(sum(p for *_,p in v)-1)>1e-6: raise ValueError(f'scenario basis {bname}: probabilities must sum to 1')
+    def peaks(s,year):
+        if s.growth is None: return super().peaks(year)
+        g=s.growth
+        if year in g.index: f=g.loc[year]
+        elif year>g.index.max(): f=g.iloc[-1]*(g.iloc[-1]/g.iloc[-2])**(year-g.index.max()) if len(g)>1 else g.iloc[-1]
+        else: f=float(np.interp(year,g.index,g.values))
+        return s.nodes.peak_MW.values*f
 
 def rep_days():
     """12 representative days (15th of each month), weighted by days in month."""
@@ -11,94 +35,73 @@ def rep_days():
         H+=list(range(i0,i0+24)); seg.append((s,s+24)); wt+=[CAL[CAL.month==m].day.nunique()]*24
     return np.array(H), seg, np.array(wt,float)
 
-def _candidates(case):
-    K=[]
-    cg=getattr(case,'cand_gen',None); cl=getattr(case,'cand_lines',None)
-    if cg is not None:
-        for r in cg.to_dict('records'):
-            K.append(dict(kind='gen',name=r['name'],type=r['type'],bus=int(r['node']),
-                capex=r['capex_usd_kw']*1e3,life=int(r['life']),mx=num(r.get('max_mw'),np.inf),
-                hr=num(r.get('heat_rate'),0),fp=num(r.get('fuel_usd_mmbtu'),0),vom=num(r.get('vom'),0),
-                profile=r.get('profile')))
-    if cl is not None:
-        for r in cl.to_dict('records'):
-            K.append(dict(kind='line',name=r['name'],frm=int(r['from']),to=int(r['to']),
-                capex=r['capex_usd_mw'],life=int(r['life']),mx=float(r['max_mw']),x=float(r['x_pu'])))
-    return K
+def _rows(m,basis,years=None):
+    kinds={k['name']:(k['kind'],k.get('type','line')) for k in m['K']}
+    return [dict(basis=basis,year=y,name=n,kind=kinds[n][0],type=kinds[n][1],MW=float(m['x'][v])) for (n,y),v in m['NV'].items() if years is None or y in years]
 
-def expand_year(case, year, log=print):
-    """Co-optimise new generators and lines for one year on 12 representative days.
-    Capital cost is the first-year annuity (CRF). Returns a DataFrame of builds."""
-    H,seg,wd=rep_days(); c=case.cfg; DISC=c['discount_rate']
-    nodes=case.nodes; nid=nodes.node.values.astype(int); ni={b:i for i,b in enumerate(nid)}; N=len(nid)
-    K=_candidates(case); lp=LP(); NV={}
-    for k in K:
-        NV[k['name']]=lp.var((),k['capex']*crf(DISC,k['life']),0,k['mx'])
-    T=len(H); w=wd; L=case.load(year,H); bal=lp.rows((N,T),L,L)
-    # existing generators
-    for g in case.generators.to_dict('records'):
-        b=ni[int(g['node'])]; cap=float(g['mw']); t=g['type']
-        if t=='thermal':
-            cost=(num(g.get('heat_rate'),0)*num(g.get('fuel_usd_mmbtu'),0)+num(g.get('vom'),0))*w
-            gen=lp.var((T,),cost,0,cap)
-        elif t in ('solar','wind'):
-            cf=case.profiles[g['profile']].values[H]
-            gen=lp.var((T,),num(g.get('vom'),0)*w,0,cap*cf)
+def cum_builds(df,year):
+    d=df[df.year<=year].groupby('name').MW.sum(); return d[d>1].to_dict()
+
+def expand_year(case, year, basis='deterministic', fixed_builds=None, log=print, threads=None):
+    """One year on 12 rep days with a one-year annuity. Returns builds (year,name,kind,MW)."""
+    H,seg,wd=rep_days()
+    blocks=[dict(year=year,hours=H,w=wd*p,wphys=wd,seg=seg,lf=lf,hf=hf,tag=nm) for nm,lf,hf,p in case.scenarios[basis]]
+    m=E.solve(E.build(case,blocks,invest=dict(years=[year]),fixed_builds=fixed_builds,threads=threads))
+    if m['status']!='Optimal': raise RuntimeError(f'expansion {year}: {m["status"]}')
+    log(f'expansion {year} {m["status"]}')
+    return pd.DataFrame(_rows(m,basis)).drop(columns='basis')
+
+def expand(case, years, basis='deterministic', log=print, threads=None):
+    """Perfect-foresight multi-year expansion in one LP. A build in year y pays discounted annuities from y to the
+    last year; operations of year y are weighted by the discount factors of the calendar years it represents."""
+    H,seg,wd=rep_days(); BY=case.cfg['base_year']; D=case.cfg['discount_rate']; blocks=[]
+    for i,y in enumerate(years):
+        y0=BY+1 if i==0 else years[i-1]+1
+        df=sum(1/(1+D)**(t-BY) for t in range(y0,y+1))
+        for nm,lf,hf,p in case.scenarios[basis]:
+            blocks.append(dict(year=y,hours=H,w=wd*p*df,wphys=wd,seg=seg,lf=lf,hf=hf,tag=nm))
+    t=time.time(); m=E.solve(E.build(case,blocks,invest=dict(years=list(years)),threads=threads))
+    log(f'{basis} perfect foresight {m["status"]} {time.time()-t:.1f}s')
+    if m['status']!='Optimal': raise RuntimeError(f'expansion {basis}: {m["status"]}')
+    return pd.DataFrame(_rows(m,basis))
+
+def expand_rolling(case, years, basis='deterministic', step=None, log=print, ckpt=None, threads=None):
+    """Rolling (myopic) expansion: each step optimises builds for its year given all earlier builds, with one
+    annuity against one year of operations. With ckpt (a directory) each year is written to builds_<year>.csv
+    and an interrupted run resumes from the existing files."""
+    rows=[]; built={}
+    if ckpt: os.makedirs(ckpt,exist_ok=True)
+    for y in years:
+        f=ckpt and os.path.join(ckpt,f'builds_{y}.csv')
+        if f and os.path.exists(f):
+            d=pd.read_csv(f)
         else:
-            raise ValueError(f'core expand supports thermal, solar and wind existing plant; got {t!r}')
-        lp.a(bal[b],gen)
-    # candidate generators
-    for k in K:
-        if k['kind']!='gen': continue
-        b=ni[k['bus']]; inv=NV[k['name']]
-        if k['type']=='thermal':
-            cost=(k['hr']*k['fp']+k['vom'])*w; gen=lp.var((T,),cost)
-            r=lp.rows((T,),-np.inf,0); lp.a(r,gen); lp.a(r,inv,-1)
-        elif k['type'] in ('solar','wind'):
-            cf=case.profiles[k['profile']].values[H]; gen=lp.var((T,),k['vom']*w)
-            r=lp.rows((T,),-np.inf,0); lp.a(r,gen); lp.a(r,inv,-cf)
-        else:
-            raise ValueError(f'core expand supports thermal, solar and wind candidates; got {k["type"]!r}')
-        lp.a(bal[b],gen)
-    # existing lines (DC)
-    th=lp.var((N,T),0,-np.inf,np.inf)
-    for r in case.branches.to_dict('records'):
-        a_,b_=int(r['from']),int(r['to']); mva=float(r['MVA']); x=float(r['x_pu'])
-        loss=float(r.get('loss_pct',c['line_loss_frac']*100))/100
-        ia,ib=ni[a_],ni[b_]
-        fp=lp.var((T,),c['flow_cost_usd_mwh']*w,0,mva); fm=lp.var((T,),c['flow_cost_usd_mwh']*w,0,mva)
-        row=lp.rows((T,),0,0); lp.a(row,fp); lp.a(row,fm,-1); lp.a(row,th[ia],-1/x); lp.a(row,th[ib],1/x)
-        lp.a(bal[ia],fp,-1); lp.a(bal[ia],fm,1-loss); lp.a(bal[ib],fp,1-loss); lp.a(bal[ib],fm,-1)
-    rr=lp.rows((T,),0,0); lp.a(rr,th[ni[int(c['ref_node'])]])
-    # candidate lines as transport links
-    loss=c['line_loss_frac']
-    for k in K:
-        if k['kind']!='line': continue
-        ia,ib=ni[k['frm']],ni[k['to']]; inv=NV[k['name']]
-        fp=lp.var((T,),c['flow_cost_usd_mwh']*w); fm=lp.var((T,),c['flow_cost_usd_mwh']*w)
-        for f in (fp,fm):
-            row=lp.rows((T,),-np.inf,0); lp.a(row,f); lp.a(row,inv,-1)
-        lp.a(bal[ia],fp,-1); lp.a(bal[ia],fm,1-loss); lp.a(bal[ib],fp,1-loss); lp.a(bal[ib],fm,-1)
-    use=lp.var((N,T),c['voll_usd_mwh']*w[None,:],0,L); lp.a(bal,use)
-    st,x,_=lp.solve()
-    if st!='Optimal': raise RuntimeError(f'expansion {year}: {st}')
-    log(f'expansion {year} {st}')
-    kinds={k['name']:k['kind'] for k in K}
-    rows=[dict(year=year,name=nm,kind=kinds[nm],MW=float(x[v])) for nm,v in NV.items()]
+            t=time.time(); d=expand_year(case,y,basis,fixed_builds=dict(built),log=lambda s:None,threads=threads).assign(basis=basis)
+            log(f'{basis} {y} Optimal {time.time()-t:.1f}s')
+            if f: d.to_csv(f,index=False)
+        rows+=d.to_dict('records')
+        for r in d.itertuples():
+            if r.MW>1: built[r.name]=built.get(r.name,0)+r.MW
     return pd.DataFrame(rows)
 
-class Case:
-    """Case folder reader that also loads candidate CSVs for expansion."""
-    def __init__(s,path):
-        from gridloom_dispatch.case import Case as Base
-        import os
-        base=Base(path)
-        s.path=path; s.cfg=base.cfg; s.nodes=base.nodes; s.generators=base.generators
-        s.branches=base.branches; s.profiles=base.profiles
-        def r(f):
-            p=os.path.join(path,f)
-            return pd.read_csv(p) if os.path.exists(p) else None
-        s.cand_gen=r('candidates_gen.csv'); s.cand_lines=r('candidates_lines.csv')
-    def load(s,year,hours):
-        from gridloom_dispatch.case import Case as Base
-        return Base.load(s,year,hours)
+def rolling_years(first,last,step=2):
+    return list(range(first,last+1,step))
+
+def pcm(case, year, builds=None, chunk=168, overlap=24, scenario=('central',1.0,1.0), uc=True, ckpt=None, span=(0,8760), state=None, log=print, threads=None):
+    """Chronological full-year dispatch of the chosen builds in chunks of `chunk` hours plus `overlap` look-ahead.
+    BESS SOC and committed thermal MW carry from the kept hours of one chunk into the next."""
+    nm,lf,hf=scenario; res=[]; state=state or {}; t0=time.time()
+    if ckpt: os.makedirs(ckpt,exist_ok=True)
+    for s in range(span[0],span[1],chunk):
+        cf=ckpt and os.path.join(ckpt,f'{year}_{s:04d}.pkl')
+        if cf and os.path.exists(cf):
+            ck=pickle.load(open(cf,'rb')); res.append(ck['res']); state=ck['state']; continue
+        keep=min(chunk,span[1]-s); H=np.arange(s,min(8760,s+keep+overlap))
+        m=E.solve(E.build(case,[dict(year=year,hours=H,w=np.ones(len(H)),seg=[(0,len(H))],lf=lf,hf=hf,tag=nm,state=state,keep=keep)],
+                          fixed_builds=builds,uc=uc,threads=threads))
+        if m['status']!='Optimal': raise RuntimeError(f'pcm {year} chunk {s}: {m["status"]}')
+        r=E.extract(m,keep,s); state=E.carry_state(m,keep,state); res.append(r)
+        if cf: pickle.dump(dict(res=r,state=state),open(cf,'wb'))
+        log(f'chunk {year} {s} {m["status"]}')
+    log(f'pcm {year} {time.time()-t0:.1f}s')
+    out={k:pd.concat([r[k] for r in res],ignore_index=True) for k in res[0]}; out['state']=state; return out

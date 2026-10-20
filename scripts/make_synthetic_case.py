@@ -25,11 +25,19 @@ pd.DataFrame([dict(name='L12',**{'from':1,'to':2},MVA=250,x_pu=0.10,loss_pct=1.5
               dict(name='L14',**{'from':1,'to':4},MVA=100,x_pu=0.15,loss_pct=2.0)]).to_csv(f'{O}/branches.csv',index=False)
 pd.DataFrame([dict(name='new_solar_4',node=4,type='solar',capex_usd_kw=900,life=25,max_mw=800,profile='solar'),
               dict(name='new_wind_1',node=1,type='wind',capex_usd_kw=1400,life=25,max_mw=400,profile='wind'),
-              dict(name='new_ccgt_3',node=3,type='thermal',capex_usd_kw=1100,life=30,max_mw=600,heat_rate=6.5,fuel_usd_mmbtu=6.0,vom=3)]).to_csv(f'{O}/candidates_gen.csv',index=False)
+              dict(name='new_ccgt_3',node=3,type='thermal',capex_usd_kw=1100,life=30,max_mw=600,heat_rate=6.5,fuel_usd_mmbtu=6.0,vom=3),
+              dict(name='new_bess_4',node=4,type='bess',capex_usd_kw=1000,life=15,max_mw=300,energy_hours=4,rte=0.85),
+              dict(name='new_bess_3',node=3,type='bess',capex_usd_kw=1050,life=15,max_mw=300,energy_hours=4,rte=0.85)]).to_csv(f'{O}/candidates_gen.csv',index=False)
 pd.DataFrame([dict(name='new_L24',**{'from':2,'to':4},max_mw=300,x_pu=0.12,capex_usd_mw=250000,life=40),
               dict(name='new_L13',**{'from':1,'to':3},max_mw=300,x_pu=0.10,capex_usd_mw=300000,life=40)]).to_csv(f'{O}/candidates_lines.csv',index=False)
 json.dump(dict(description='SYNTHETIC 4-node test system. Invented numbers; not a real power system.',
-               base_year=2026,discount_rate=0.08,voll_usd_mwh=1500,ref_node=3),
+               base_year=2026,discount_rate=0.08,voll_usd_mwh=1500,ref_node=3,
+               reserve_up_frac_load=0.05,reserve_down_frac_load=0.02,reserve_duration_h=1.0,bess_init_soc_frac=0.5),
           open(f'{O}/case.json','w'),indent=1)
+# multi-year growth of peak demand (synthetic, 4%/yr) and scenario-weighted blocks
+pd.DataFrame(dict(year=range(2026,2037),factor=[round(1.04**(y-2026),4) for y in range(2026,2037)])).to_csv(f'{O}/growth.csv',index=False)
+pd.DataFrame([dict(basis='stochastic',name='low',load_factor=0.97,hydro_factor=1.1,prob=0.25),
+              dict(basis='stochastic',name='central',load_factor=1.0,hydro_factor=1.0,prob=0.5),
+              dict(basis='stochastic',name='high',load_factor=1.05,hydro_factor=0.85,prob=0.25)]).to_csv(f'{O}/scenarios.csv',index=False)
 open(f'{O}/README.md','w').write('# Synthetic 4-node example\n\nSYNTHETIC DATA. Invented by `scripts/make_synthetic_case.py` (seed 42). Not a real power system.\n')
 print('wrote',O)

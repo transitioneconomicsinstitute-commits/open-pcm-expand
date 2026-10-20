@@ -3,8 +3,8 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 [project]
 name = "gridloom-expand"
-version = "0.1.0"
-description = "Basic economic expansion of generators and transmission on top of gridloom-dispatch"
+version = "0.2.0"
+description = "Multi-year economic expansion of generators, 4h batteries and transmission on top of gridloom-dispatch"
 readme = "README.md"
 license = {text = "MIT"}
 authors = [{name = "Transition Economics Institute"}]
