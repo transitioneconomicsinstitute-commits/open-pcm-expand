@@ -1,8 +1,8 @@
-# Gridloom Expand
+# OPEN-PCM Expand
 
-Gridloom Expand finds least-cost builds of new generators, 4-hour batteries and transmission lines for a power system. Builds are co-optimised with hourly operations on 12 representative days (the 15th of each month, weighted by days in the month). It is solved as one linear program with HiGHS, using all CPU cores by default.
+OPEN-PCM Expand finds least-cost builds of new generators, 4-hour batteries and transmission lines for a power system. Builds are co-optimised with hourly operations on 12 representative days (the 15th of each month, weighted by days in the month). It is solved as one linear program with HiGHS, using all CPU cores by default.
 
-It is built on [Gridloom Dispatch](https://github.com/transitioneconomicsinstitute-commits/gridloom-dispatch), which supplies the case reader, calendar and LP builder.
+It is built on [OPEN-PCM](https://github.com/transitioneconomicsinstitute-commits/open-pcm), which supplies the case reader, calendar and LP builder.
 
 ## What is in v0.2.0
 
@@ -15,8 +15,8 @@ It is built on [Gridloom Dispatch](https://github.com/transitioneconomicsinstitu
 - **Scenario-weighted blocks:** `scenarios.csv` lists `basis, name, load_factor, hydro_factor, prob`. Each scenario becomes its own block, weighted by its probability, and builds are shared across scenarios.
 - **Built lines become DC lines:** in later years and in the PCM check, a built candidate line gets a DC power-flow equation. Built MW is treated as parallel circuits of the candidate design, so reactance is `x_pu * max_mw / built_MW`. Unbuilt candidates are transport links during expansion.
 - **Post-build PCM check:** `pcm()` re-runs chronological dispatch on the chosen builds for the full year in chunks (default 168 h plus 24 h look-ahead). It carries BESS SOC and committed thermal MW from one chunk to the next, uses a linear relaxed unit commitment, and writes optional per-chunk checkpoints.
-- **Demand growth:** `growth.csv` (`year, factor`) scales nodal peaks. Without it, the `demand_growth` setting from gridloom-dispatch applies.
-- **Threads:** HiGHS uses every core available to the process. Override this with `GRIDLOOM_THREADS` or `--threads`.
+- **Demand growth:** `growth.csv` (`year, factor`) scales nodal peaks. Without it, the `demand_growth` setting from open-pcm applies.
+- **Threads:** HiGHS uses every core available to the process. Override this with `OPEN_PCM_THREADS` or `--threads`.
 
 ## Not in it (yet)
 
@@ -31,16 +31,16 @@ It is built on [Gridloom Dispatch](https://github.com/transitioneconomicsinstitu
 ## Install
 
 ```
-pip install -e ../gridloom-dispatch
+pip install -e ../open-pcm
 pip install -e .[test]
 ```
 
 ## Quick start
 
 ```
-python -m gridloom_expand examples/synthetic_4node out --year 2027
-python -m gridloom_expand examples/synthetic_4node out --years 2028 2030 2032 --mode rolling --pcm
-python -m gridloom_expand examples/synthetic_4node out --years 2028 2030 2032 --mode foresight --basis stochastic
+python -m open_pcm_expand examples/synthetic_4node out --year 2027
+python -m open_pcm_expand examples/synthetic_4node out --years 2028 2030 2032 --mode rolling --pcm
+python -m open_pcm_expand examples/synthetic_4node out --years 2028 2030 2032 --mode foresight --basis stochastic
 ```
 
 This writes `out/builds.csv` (`year,name,kind,type,MW[,basis]`). With `--pcm` it also writes `pcm_<year>_{price,gen,use,flows,storage}.csv` for the last year.
@@ -48,7 +48,7 @@ This writes `out/builds.csv` (`year,name,kind,type,MW[,basis]`). With `--pcm` it
 From Python:
 
 ```python
-import gridloom_expand as ge
+import open_pcm_expand as ge
 case = ge.Case('examples/synthetic_4node')
 b = ge.expand_rolling(case, ge.rolling_years(2028, 2032), ckpt='ckpt')
 res = ge.pcm(case, 2032, ge.cum_builds(b, 2032))
@@ -60,7 +60,7 @@ res = ge.pcm(case, 2032, ge.cum_builds(b, 2032))
 
 ## Case format
 
-Same as Gridloom Dispatch, plus:
+Same as OPEN-PCM, plus:
 
 | File | Columns |
 |---|---|

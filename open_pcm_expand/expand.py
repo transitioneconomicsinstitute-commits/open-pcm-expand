@@ -1,13 +1,13 @@
 """Expansion drivers: single year, perfect-foresight multi-year, rolling (myopic) multi-year, and the
 post-build chronological full-year PCM check."""
 import os, time, pickle, numpy as np, pandas as pd
-from gridloom_dispatch.case import Case as _Base, CAL
+from open_pcm.case import Case as _Base, CAL
 from . import engine as E
 
 DEFAULT_SCENARIOS={'deterministic':[('central',1.0,1.0,1.0)]}
 
 class Case(_Base):
-    """gridloom-dispatch case folder plus optional growth.csv (year, factor on peak) and scenarios.csv
+    """open-pcm case folder plus optional growth.csv (year, factor on peak) and scenarios.csv
     (basis, name, load_factor, hydro_factor, prob)."""
     def __init__(s,path):
         super().__init__(path)

@@ -1,6 +1,6 @@
 import os, numpy as np, pandas as pd, pytest
-import gridloom_expand as P
-from gridloom_expand import engine as E
+import open_pcm_expand as P
+from open_pcm_expand import engine as E
 CASE=os.path.join(os.path.dirname(__file__),'..','examples','synthetic_4node')
 Q=lambda s:None
 
@@ -8,10 +8,10 @@ Q=lambda s:None
 def case(): return P.Case(CASE)
 
 def test_threads_default_all_cores(monkeypatch):
-    monkeypatch.delenv('GRIDLOOM_THREADS',raising=False)
+    monkeypatch.delenv('OPEN_PCM_THREADS',raising=False)
     n=len(os.sched_getaffinity(0)) if hasattr(os,'sched_getaffinity') else os.cpu_count()
     assert P.default_threads()==n and E.LP().threads==n
-    monkeypatch.setenv('GRIDLOOM_THREADS','2'); assert E.LP().threads==2
+    monkeypatch.setenv('OPEN_PCM_THREADS','2'); assert E.LP().threads==2
 
 def test_bess_candidates_cyclic_soc(case):
     H,seg,wd=P.rep_days()

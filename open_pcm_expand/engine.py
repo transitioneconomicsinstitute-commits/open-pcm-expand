@@ -3,20 +3,20 @@
 A model is a list of blocks. Each block is a set of hours of one year with an objective weight per hour.
 Blocks are either representative (several cyclic segments, e.g. 12 rep days) or chronological (one segment
 with a carried `state`: BESS state of charge and committed MW from the previous chunk).
-Solved as one LP with HiGHS through gridloom-dispatch's LP builder, using all CPU cores by default."""
+Solved as one LP with HiGHS through open-pcm's LP builder, using all CPU cores by default."""
 import os, numpy as np, pandas as pd, scipy.sparse as sp, scipy.sparse.csgraph
-from gridloom_dispatch.lp import LP as _LP
-from gridloom_dispatch.case import crf, num, CAL
+from open_pcm.lp import LP as _LP
+from open_pcm.case import crf, num, CAL
 
 def default_threads():
-    """CPU cores available to this process (affinity-aware), overridable with GRIDLOOM_THREADS."""
-    env=os.environ.get('GRIDLOOM_THREADS')
+    """CPU cores available to this process (affinity-aware), overridable with OPEN_PCM_THREADS."""
+    env=os.environ.get('OPEN_PCM_THREADS')
     if env: return max(1,int(env))
     try: return max(1,len(os.sched_getaffinity(0)))
     except AttributeError: return max(1,os.cpu_count() or 1)
 
 class LP(_LP):
-    """gridloom-dispatch LP with a HiGHS thread count (default: all cores)."""
+    """open-pcm LP with a HiGHS thread count (default: all cores)."""
     def __init__(s,threads=None):
         super().__init__(); s.threads=threads or default_threads()
     def solve(s,method='ipm'):

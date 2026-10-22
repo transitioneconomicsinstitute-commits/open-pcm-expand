@@ -1,5 +1,5 @@
 import os, numpy as np, pytest
-import gridloom_expand as P
+import open_pcm_expand as P
 CASE=os.path.join(os.path.dirname(__file__),'..','examples','synthetic_4node')
 
 @pytest.fixture(scope='module')
