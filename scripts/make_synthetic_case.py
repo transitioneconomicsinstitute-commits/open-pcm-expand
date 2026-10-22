@@ -2,7 +2,7 @@
 import os, json, numpy as np, pandas as pd, shutil, subprocess, sys
 # Reuse dispatch synthetic base, then add candidates
 root=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..')
-disp=os.path.join(root,'..','gridloom-dispatch','scripts','make_synthetic_case.py')
+disp=os.path.join(root,'..','open-pcm','scripts','make_synthetic_case.py')
 # Prefer sibling path used after install layout; else generate locally
 O=os.path.join(root,'examples','synthetic_4node'); os.makedirs(O,exist_ok=True)
 rng=np.random.default_rng(42); h=np.arange(8760); hod=h%24; doy=h//24

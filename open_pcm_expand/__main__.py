@@ -1,9 +1,9 @@
-"""Command line: python -m gridloom_expand CASE_DIR OUT_DIR --year Y | --years Y1 Y2 ... [--mode foresight|rolling] [--basis B] [--pcm]"""
+"""Command line: python -m open_pcm_expand CASE_DIR OUT_DIR --year Y | --years Y1 Y2 ... [--mode foresight|rolling] [--basis B] [--pcm]"""
 import argparse, os
 from . import Case, expand_year, expand, expand_rolling, pcm, cum_builds
 
 def main():
-    a=argparse.ArgumentParser(prog='gridloom-expand')
+    a=argparse.ArgumentParser(prog='open-pcm-expand')
     a.add_argument('case'); a.add_argument('out'); a.add_argument('--year',type=int); a.add_argument('--years',type=int,nargs='+')
     a.add_argument('--mode',choices=['foresight','rolling'],default='rolling'); a.add_argument('--basis',default='deterministic')
     a.add_argument('--pcm',action='store_true',help='chronological full-year check of the last year on the chosen builds')

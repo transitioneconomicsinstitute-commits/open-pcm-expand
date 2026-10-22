@@ -2,17 +2,17 @@
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 [project]
-name = "gridloom-expand"
+name = "open-pcm-expand"
 version = "0.2.0"
-description = "Multi-year economic expansion of generators, 4h batteries and transmission on top of gridloom-dispatch"
+description = "Multi-year economic expansion of generators, 4h batteries and transmission on top of open-pcm"
 readme = "README.md"
 license = {text = "MIT"}
 authors = [{name = "Transition Economics Institute"}]
 requires-python = ">=3.9"
-dependencies = ["gridloom-dispatch>=0.1", "numpy", "pandas"]
+dependencies = ["open-pcm>=0.1", "numpy", "pandas"]
 [project.optional-dependencies]
 test = ["pytest"]
 [project.scripts]
-gridloom-expand = "gridloom_expand.__main__:main"
+open-pcm-expand = "open_pcm_expand.__main__:main"
 [tool.setuptools]
-packages = ["gridloom_expand"]
+packages = ["open_pcm_expand"]
