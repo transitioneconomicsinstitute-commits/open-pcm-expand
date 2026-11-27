@@ -1,0 +1,2 @@
+name,node,max_mw,price_usd_mwh,annual_gwh,export_max_mw,export_price_usd_mwh
+border_import,1,40,130,150,40,60

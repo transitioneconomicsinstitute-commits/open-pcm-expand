@@ -1,5 +1,6 @@
-"""Expansion drivers: single year, perfect-foresight multi-year, rolling (myopic) multi-year, and the
-post-build chronological full-year PCM check."""
+"""Expansion drivers: single year, perfect-foresight multi-year, rolling (myopic) multi-year, the post-build
+chronological full-year PCM check, and the two-stage plan (long-horizon hydro choice, then nodal expansion
+with the hydro fixed, checked hour by hour)."""
 import os, time, pickle, numpy as np, pandas as pd
 from open_pcm.case import Case as _Base, CAL
 from . import engine as E
@@ -7,10 +8,21 @@ from . import engine as E
 DEFAULT_SCENARIOS={'deterministic':[('central',1.0,1.0,1.0)]}
 
 class Case(_Base):
-    """open-pcm case folder plus optional growth.csv (year, factor on peak) and scenarios.csv
-    (basis, name, load_factor, hydro_factor, prob)."""
+    """open-pcm case folder plus optional files: growth.csv (year, factor on peak), scenarios.csv (basis, name,
+    load_factor, hydro_factor, prob), candidates_gen.csv, candidates_lines.csv, hydro.csv (month, monthly capacity
+    factor per hydro profile), hydro_sites.csv with inflows.csv (cascade water balance) and imports.csv."""
     def __init__(s,path):
-        super().__init__(path)
+        super().__init__(path,validate=False)
+        from open_pcm.validate import check_case, CaseError
+        allg=s.generators; s.generators=allg[~allg.type.isin(['hydro','bess','storage'])].reset_index(drop=True)
+        problems=check_case(s); s.generators=allg  # core checks; hydro and battery rows are checked by the engine
+        if problems: raise CaseError(problems)
+        def opt(f):
+            p=os.path.join(path,f); return pd.read_csv(p) if os.path.exists(p) else None
+        for attr,f in (('cand_gen','candidates_gen.csv'),('cand_lines','candidates_lines.csv'),('hydro','hydro.csv'),
+                       ('hydro_sites','hydro_sites.csv'),('inflows','inflows.csv'),('imports','imports.csv')):
+            if getattr(s,attr,None) is None: setattr(s,attr,opt(f))
+        if (s.hydro_sites is None)!=(s.inflows is None): raise ValueError('hydro_sites.csv and inflows.csv go together')
         g=os.path.join(path,'growth.csv'); sc=os.path.join(path,'scenarios.csv')
         s.growth=pd.read_csv(g).set_index('year').factor if os.path.exists(g) else None
         s.scenarios=dict(DEFAULT_SCENARIOS)
@@ -27,12 +39,31 @@ class Case(_Base):
         else: f=float(np.interp(year,g.index,g.values))
         return s.nodes.peak_MW.values*f
 
-def rep_days():
-    """12 representative days (15th of each month), weighted by days in month."""
-    H=[]; seg=[]; wt=[]
+def rep_days(case=None, year=None, mode='fixed', extra_days=()):
+    """Representative days with hourly weights.
+    mode='fixed': the 15th of each month, weighted by the days in the month.
+    mode='peak_median': for each month the day of highest and the day of median demand; the peak day stands for
+    one day, the median day for the rest. extra_days (day of year, 0-364) are added with a weight of one day each,
+    taken from the median day of their month. Returns hours, segments and hourly weights (summing to 8760)."""
+    days=[]  # (day of year, weight in days)
     for m in range(1,13):
-        i0=CAL.get_loc(CAL[(CAL.month==m)&(CAL.day==15)&(CAL.hour==0)][0]); s=len(H)
-        H+=list(range(i0,i0+24)); seg.append((s,s+24)); wt+=[CAL[CAL.month==m].day.nunique()]*24
+        dm=np.unique(CAL[CAL.month==m].dayofyear.values-1); nd=len(dm)
+        ex=[d for d in extra_days if d in dm]
+        if mode=='fixed':
+            base=[(int(CAL[(CAL.month==m)&(CAL.day==15)][0].dayofyear-1),float(nd))]
+        elif mode=='peak_median':
+            if case is None: raise ValueError('peak_median needs the case and year')
+            dl=case.load(year,np.arange(8760)).sum(0).reshape(365,24).sum(1)[dm]
+            pk=int(dm[np.argmax(dl)]); md=int(dm[np.argsort(dl)[nd//2]])
+            base=[(pk,1.0),(md,nd-1.0)] if md!=pk else [(pk,float(nd))]
+        else: raise ValueError(f'unknown mode {mode!r}')
+        ex=[d for d in ex if d not in [b for b,_ in base]]
+        base[-1]=(base[-1][0],base[-1][1]-len(ex))
+        days+=base+[(d,1.0) for d in ex]
+    days=[(d,w) for d,w in days if w>0]
+    H=[]; seg=[]; wt=[]
+    for d,wd in days:
+        s=len(H); H+=list(range(24*d,24*d+24)); seg.append((s,s+24)); wt+=[wd]*24
     return np.array(H), seg, np.array(wt,float)
 
 def _rows(m,basis,years=None):
@@ -42,30 +73,51 @@ def _rows(m,basis,years=None):
 def cum_builds(df,year):
     d=df[df.year<=year].groupby('name').MW.sum(); return d[d>1].to_dict()
 
-def expand_year(case, year, basis='deterministic', fixed_builds=None, log=print, threads=None):
-    """One year on 12 rep days with a one-year annuity. Returns builds (year,name,kind,MW)."""
-    H,seg,wd=rep_days()
+def dated_builds(df,types=None,names=None):
+    """{name: [(year, MW), ...]} from a builds table, optionally only some types or names, for use as fixed builds."""
+    d=df[df.MW>1]
+    if types is not None: d=d[d.type.isin(types)]
+    if names is not None: d=d[d.name.isin(names)]
+    out={}
+    for r in d.itertuples(): out.setdefault(r.name,[]).append((int(r.year),float(r.MW)))
+    return out
+
+def _solve(model,what,mip_gap,time_limit):
+    m=E.solve(model,mip_gap=mip_gap,time_limit=time_limit)
+    if not E.ok(m): raise RuntimeError(f'{what}: {m["status"]}')
+    return m
+
+def expand_year(case, year, basis='deterministic', fixed_builds=None, log=print, threads=None, days=None, exclude=(), mip_gap=1e-4, time_limit=None):
+    """One year on representative days with a one-year annuity. Returns builds (year,name,kind,type,MW)."""
+    H,seg,wd=rep_days(case,year,**(days or {}))
     blocks=[dict(year=year,hours=H,w=wd*p,wphys=wd,seg=seg,lf=lf,hf=hf,tag=nm) for nm,lf,hf,p in case.scenarios[basis]]
-    m=E.solve(E.build(case,blocks,invest=dict(years=[year]),fixed_builds=fixed_builds,threads=threads))
-    if m['status']!='Optimal': raise RuntimeError(f'expansion {year}: {m["status"]}')
+    m=_solve(E.build(case,blocks,invest=dict(years=[year],exclude=exclude),fixed_builds=fixed_builds,threads=threads),f'expansion {year}',mip_gap,time_limit)
     log(f'expansion {year} {m["status"]}')
-    return pd.DataFrame(_rows(m,basis)).drop(columns='basis')
+    return pd.DataFrame(_rows(m,basis),columns=['basis','year','name','kind','type','MW']).drop(columns='basis')
 
-def expand(case, years, basis='deterministic', log=print, threads=None):
-    """Perfect-foresight multi-year expansion in one LP. A build in year y pays discounted annuities from y to the
-    last year; operations of year y are weighted by the discount factors of the calendar years it represents."""
-    H,seg,wd=rep_days(); BY=case.cfg['base_year']; D=case.cfg['discount_rate']; blocks=[]
+def expand(case, years, basis='deterministic', log=print, threads=None, fixed_builds=None, exclude=(), tail=0, days=None,
+           mip_gap=1e-4, time_limit=None, return_model=False):
+    """Perfect-foresight multi-year expansion in one LP (MILP with binary candidates). A build in year y pays
+    discounted annuities from y to the last year; operations of year y are weighted by the discount factors of the
+    calendar years it represents. tail extends the last year by that many years, for both operations and annuities,
+    so that late builds see a full view of their output (an end-effect correction for long horizons).
+    days: options for rep_days (mode, extra_days); extra_days may be a dict {year: [...]}."""
+    BY=case.cfg['base_year']; D=case.cfg['discount_rate']; blocks=[]
     for i,y in enumerate(years):
-        y0=BY+1 if i==0 else years[i-1]+1
-        df=sum(1/(1+D)**(t-BY) for t in range(y0,y+1))
+        dopt=dict(days or {}); ex=dopt.get('extra_days',())
+        if isinstance(ex,dict): dopt['extra_days']=ex.get(y,())
+        H,seg,wd=rep_days(case,y,**dopt)
+        y0=BY+1 if i==0 else years[i-1]+1; y1=y+(tail if i==len(years)-1 else 0)
+        df=sum(1/(1+D)**(t-BY) for t in range(y0,y1+1))
         for nm,lf,hf,p in case.scenarios[basis]:
-            blocks.append(dict(year=y,hours=H,w=wd*p*df,wphys=wd,seg=seg,lf=lf,hf=hf,tag=nm))
-    t=time.time(); m=E.solve(E.build(case,blocks,invest=dict(years=list(years)),threads=threads))
+            blocks.append(dict(year=y,hours=H,w=wd*p*df,wphys=wd,seg=seg,lf=lf,hf=hf,tag=nm,df=df,p=p))
+    t=time.time(); m=_solve(E.build(case,blocks,invest=dict(years=list(years),tail=tail,exclude=exclude),fixed_builds=fixed_builds,threads=threads),
+                            f'expansion {basis}',mip_gap,time_limit)
     log(f'{basis} perfect foresight {m["status"]} {time.time()-t:.1f}s')
-    if m['status']!='Optimal': raise RuntimeError(f'expansion {basis}: {m["status"]}')
-    return pd.DataFrame(_rows(m,basis))
+    b=pd.DataFrame(_rows(m,basis),columns=['basis','year','name','kind','type','MW'])
+    return (b,m) if return_model else b
 
-def expand_rolling(case, years, basis='deterministic', step=None, log=print, ckpt=None, threads=None):
+def expand_rolling(case, years, basis='deterministic', step=None, log=print, ckpt=None, threads=None, exclude=(), days=None):
     """Rolling (myopic) expansion: each step optimises builds for its year given all earlier builds, with one
     annuity against one year of operations. With ckpt (a directory) each year is written to builds_<year>.csv
     and an interrupted run resumes from the existing files."""
@@ -76,7 +128,7 @@ def expand_rolling(case, years, basis='deterministic', step=None, log=print, ckp
         if f and os.path.exists(f):
             d=pd.read_csv(f)
         else:
-            t=time.time(); d=expand_year(case,y,basis,fixed_builds=dict(built),log=lambda s:None,threads=threads).assign(basis=basis)
+            t=time.time(); d=expand_year(case,y,basis,fixed_builds=dict(built),log=lambda s:None,threads=threads,exclude=exclude,days=days).assign(basis=basis)
             log(f'{basis} {y} Optimal {time.time()-t:.1f}s')
             if f: d.to_csv(f,index=False)
         rows+=d.to_dict('records')
@@ -87,21 +139,156 @@ def expand_rolling(case, years, basis='deterministic', step=None, log=print, ckp
 def rolling_years(first,last,step=2):
     return list(range(first,last+1,step))
 
-def pcm(case, year, builds=None, chunk=168, overlap=24, scenario=('central',1.0,1.0), uc=True, ckpt=None, span=(0,8760), state=None, log=print, threads=None):
+def hydro_plan(case, year, builds=None, scenario=('central',1.0,1.0), threads=None, days=None):
+    """Monthly hydro energy (MWh) per hydro unit for one year, from an operations-only solve on representative days
+    with the given builds. With hydro_sites.csv this carries the reservoir and cascade water balance, so the monthly
+    energy already reflects storage shifted between months and releases passed downstream."""
+    nm,lf,hf=scenario; H,seg,wd=rep_days(case,year,**(days or {}))
+    m=_solve(E.build(case,[dict(year=year,hours=H,w=wd,wphys=wd,seg=seg,lf=lf,hf=hf,tag=nm)],fixed_builds=builds,threads=threads),f'hydro plan {year}',1e-4,None)
+    b=m['blocks'][0]; x=m['x']; rows=[]
+    for u,g in b['units']:
+        if u['type']!='hydro': continue
+        e=x[g]*b['wph']
+        for mo in range(1,13): rows.append(dict(unit=u['key'],month=mo,MWh=float(e[b['mon']==mo].sum())))
+    return pd.DataFrame(rows,columns=['unit','month','MWh'])
+
+def _budget(plan_left,H):
+    """Energy each hydro unit may use in this chunk: what is left of the month, shared over the month's remaining
+    hours in proportion to the chunk's hours (look-ahead included), so no chunk spends a month's water early."""
+    mon=CAL.month.values[H]; out={}
+    for key,left in plan_left.items():
+        d={}
+        for mo in np.unique(mon):
+            h_in=int((mon==mo).sum()); h0=int(H[mon==mo][0]); last=int(np.where(CAL.month.values==mo)[0][-1])
+            d[int(mo)]=left.get(int(mo),0.)*min(1.,h_in/max(1,last-h0+1))
+        out[key]=d
+    return out
+
+def pcm(case, year, builds=None, chunk=168, overlap=24, scenario=('central',1.0,1.0), uc=True, ckpt=None, span=(0,8760), state=None,
+        log=print, threads=None, plan=None):
     """Chronological full-year dispatch of the chosen builds in chunks of `chunk` hours plus `overlap` look-ahead.
-    BESS SOC and committed thermal MW carry from the kept hours of one chunk into the next."""
+    BESS SOC, committed thermal MW and the hydro energy left in each month carry from the kept hours of one chunk
+    into the next. Hydro follows `plan` (unit, month, MWh); with hydro_sites.csv and no plan, hydro_plan() makes one."""
     nm,lf,hf=scenario; res=[]; state=state or {}; t0=time.time()
+    if plan is None and getattr(case,'hydro_sites',None) is not None:
+        plan=hydro_plan(case,year,builds,scenario,threads)
+    if plan is not None and 'hydro_left' not in state:
+        state=dict(state,hydro_left={k:dict(zip(d.month.astype(int),d.MWh)) for k,d in plan.groupby('unit')})
     if ckpt: os.makedirs(ckpt,exist_ok=True)
     for s in range(span[0],span[1],chunk):
         cf=ckpt and os.path.join(ckpt,f'{year}_{s:04d}.pkl')
         if cf and os.path.exists(cf):
             ck=pickle.load(open(cf,'rb')); res.append(ck['res']); state=ck['state']; continue
         keep=min(chunk,span[1]-s); H=np.arange(s,min(8760,s+keep+overlap))
-        m=E.solve(E.build(case,[dict(year=year,hours=H,w=np.ones(len(H)),seg=[(0,len(H))],lf=lf,hf=hf,tag=nm,state=state,keep=keep)],
+        hb=_budget(state['hydro_left'],H) if 'hydro_left' in state else None
+        m=E.solve(E.build(case,[dict(year=year,hours=H,w=np.ones(len(H)),seg=[(0,len(H))],lf=lf,hf=hf,tag=nm,state=state,keep=keep,hydro_budget=hb)],
                           fixed_builds=builds,uc=uc,threads=threads))
         if m['status']!='Optimal': raise RuntimeError(f'pcm {year} chunk {s}: {m["status"]}')
         r=E.extract(m,keep,s); state=E.carry_state(m,keep,state); res.append(r)
         if cf: pickle.dump(dict(res=r,state=state),open(cf,'wb'))
         log(f'chunk {year} {s} {m["status"]}')
     log(f'pcm {year} {time.time()-t0:.1f}s')
-    out={k:pd.concat([r[k] for r in res],ignore_index=True) for k in res[0]}; out['state']=state; return out
+    out={k:pd.concat([r[k] for r in res],ignore_index=True) for k in res[0]}
+    out['gen']=out['gen'].groupby(['name','node','type'],as_index=False).MWh.sum()
+    out['use']=out['use'].groupby('node',as_index=False).sum()
+    out['flows']=out['flows'].groupby(['name','frm','to','MVA','x_pu'],as_index=False).sum()
+    out['state']=state; return out
+
+def stress_days(r, min_unserved_mw=1.0, congestion_hours=0):
+    """Days of the year (0-364) with unserved energy in a PCM result, plus days with more than `congestion_hours`
+    congested line-hours when that is set. These are added to the representative days of the next solve."""
+    u=r['unserved_hourly']; d=set((u.hour[u.unserved_MW>min_unserved_mw]//24).astype(int))
+    if congestion_hours:
+        c=r['congestion'].assign(day=lambda x:x.hour//24).groupby('day').size(); d|=set(c[c>congestion_hours].index.astype(int))
+    return sorted(int(x) for x in d)
+
+def cost_breakdown(case, model, until=None):
+    """Discounted capital (annuities plus fixed O&M) and operating cost of a solved expand() model, for the years up to
+    `until` (default: all), so that plans with different horizons can be compared over the same years."""
+    ys=sorted({b['B']['year'] for b in model['blocks']})
+    return _total_cost(model,case,ys[-1] if until is None else until)
+
+def two_stage(case1, case2, years1, years2, basis='deterministic', hydro_types=('hydro',), tail=0, pcm_years=None, max_iter=2,
+              days=None, log=print, threads=None, mip_gap=1e-4, time_limit=None, out=None):
+    """Stage 1: perfect-foresight expansion of case1 (usually zonal) over years1, with whole hydro projects as binaries.
+    Stage 2: the Stage 1 hydro builds and their years are fixed; case2 (usually nodal, with candidate lines and
+    substations) is expanded over years2 with hydro candidates excluded. Each year in pcm_years (default: years2) is
+    then dispatched hour by hour. Days with unserved energy are added to Stage 2's representative days and Stage 2 is
+    solved again, up to max_iter times. Returns builds of both stages, PCM summaries, the stress days added and the
+    gap between the two plans over years2."""
+    days=dict(days or {}); t0=time.time()
+    b1,m1=expand(case1,years1,basis,log,threads,tail=tail,days=days,mip_gap=mip_gap,time_limit=time_limit,return_model=True)
+    fixed=dated_builds(b1,types=hydro_types); log(f'stage 1: {len(fixed)} hydro projects chosen {time.time()-t0:.0f}s')
+    extra={}; pcm_years=list(pcm_years or years2); hist=[]
+    for it in range(max_iter+1):
+        b2,m2=expand(case2,years2,basis,log,threads,fixed_builds=fixed,exclude=hydro_types,days=dict(days,extra_days=extra),
+                     mip_gap=mip_gap,time_limit=time_limit,return_model=True)
+        summ=[]; new=False; results={}
+        for y in pcm_years:
+            bl={**{n:v for n,v in fixed.items()},**cum_builds(b2,y)}
+            r=pcm(case2,y,bl,log=lambda s:None,threads=threads); results[y]=r
+            sd=stress_days(r)
+            summ.append(dict(iteration=it,year=y,unserved_MWh=float(r['use'].unserved_MWh.sum()),
+                             congested_line_hours=int(r['flows'].cong_hrs.sum()),stress_days=len(sd)))
+            add=[d for d in sd if d not in extra.get(_plan_year(years2,y),[])]
+            if add: extra.setdefault(_plan_year(years2,y),[]).extend(add); new=True
+        hist+=summ; log(f'stage 2 iteration {it}: unserved {sum(s["unserved_MWh"] for s in summ):.0f} MWh')
+        if not new or it==max_iter: break
+    gap=compare_stages(b1,b2,fixed,years2)
+    res=dict(stage1=b1,stage2=b2,fixed_hydro=fixed,pcm_summary=pd.DataFrame(hist),stress_days=extra,gap=gap,pcm=results,
+             cost1=cost_breakdown(case1,m1,years2[-1]),cost2=_add_fixed(cost_breakdown(case2,m2,years2[-1]),case2,fixed,years2[-1]))
+    if out: write_two_stage(res,out)
+    return res
+
+def _add_fixed(cost,case,fixed,until):
+    """Adds the annuities of builds fixed from Stage 1 (dated hydro), so both stages carry the same capital."""
+    BY=case.cfg['base_year']; D=case.cfg['discount_rate']; K={k['name']:k for k in E.candidates(case)}; extra=0.
+    for n,v in fixed.items():
+        k=K[n]
+        for y,mw in v:
+            if y<=until: extra+=mw*(k['capex']*E.crf(D,k['life'])+k['fom'])*sum(1/(1+D)**(t-BY) for t in range(y,until+1))
+    out=dict(cost); out['capital']+=extra; out['total']+=extra; out['fixed_capital']=extra; return out
+
+def _plan_year(years,y):
+    return min([yy for yy in years if yy>=y],default=years[-1])
+
+def _total_cost(m,case,until):
+    """Discounted capital plus operations up to `until` for a solved expand() model."""
+    BY=case.cfg['base_year']; D=case.cfg['discount_rate']; x=m['x']; K={k['name']:k for k in m['K']}
+    cap=sum(x[v]*(K[n]['capex']*E.crf(D,K[n]['life'])+K[n]['fom'])*sum(1/(1+D)**(t-BY) for t in range(y,until+1))
+            for (n,y),v in m['NV'].items() if y<=until)
+    ops=0.; cs=np.concatenate(m['lp'].c)
+    for b in m['blocks']:
+        if b['B']['year']>until: continue
+        cols=_block_cols(b)
+        ops+=float(cs[cols]@m['x'][cols])
+    return dict(until=until,capital=float(cap),operations=float(ops),total=float(cap+ops))
+
+def _block_cols(b):
+    """Operating columns of a block: dispatch, flows, unserved energy and imports (all priced per hour)."""
+    cols=[np.asarray(g).ravel() for _,g in b['units']]+[np.asarray(g).ravel() for _,g in b.get('imports',[])]
+    cols+=[np.asarray(l[4]).ravel() for l in b['lines']]+[np.asarray(l[5]).ravel() for l in b['lines']]
+    cols+=[np.asarray(c[1]).ravel() for c in b['cl']]+[np.asarray(c[2]).ravel() for c in b['cl']]+[np.asarray(b['use']).ravel()]
+    return np.unique(np.concatenate(cols))
+
+def compare_stages(b1,b2,fixed,years2):
+    """MW in service by type at each Stage 2 year in both plans (hydro taken from the fixed Stage 1 builds)."""
+    rows=[]
+    for y in years2:
+        s1=b1[b1.year<=y].groupby('type').MW.sum()
+        s2=b2[b2.year<=y].groupby('type').MW.sum().add(pd.Series({'hydro':sum(m for v in fixed.values() for yy,m in v if yy<=y)}),fill_value=0)
+        for t in sorted(set(s1.index)|set(s2.index)):
+            rows.append(dict(year=y,type=t,stage1_MW=float(s1.get(t,0)),stage2_MW=float(s2.get(t,0))))
+    d=pd.DataFrame(rows,columns=['year','type','stage1_MW','stage2_MW']); d['diff_MW']=d.stage2_MW-d.stage1_MW; return d
+
+def write_two_stage(res,out):
+    os.makedirs(out,exist_ok=True)
+    res['stage1'].to_csv(os.path.join(out,'stage1_builds.csv'),index=False)
+    res['stage2'].to_csv(os.path.join(out,'stage2_builds.csv'),index=False)
+    pd.DataFrame([dict(name=n,year=y,MW=m) for n,v in res['fixed_hydro'].items() for y,m in v]).to_csv(os.path.join(out,'fixed_hydro.csv'),index=False)
+    res['pcm_summary'].to_csv(os.path.join(out,'pcm_summary.csv'),index=False)
+    res['gap'].to_csv(os.path.join(out,'stage_gap_MW.csv'),index=False)
+    pd.DataFrame([dict(stage=1,**res['cost1']),dict(stage=2,**res['cost2'])]).to_csv(os.path.join(out,'stage_gap_cost.csv'),index=False)
+    for y,r in res['pcm'].items():
+        for k,v in r.items():
+            if k!='state': v.to_csv(os.path.join(out,f'pcm_{y}_{k}.csv'),index=False)
