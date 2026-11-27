@@ -1,0 +1,4 @@
+site,inflow,downstream,storage_hm3,min_frac,init_frac,reservoir
+top,top,mid,900,0.1,0.5,hydro_top
+mid,mid,low,0,0.0,0.0,
+low,low,,0,0.0,0.0,

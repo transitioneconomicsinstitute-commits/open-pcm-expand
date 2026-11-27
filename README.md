@@ -4,7 +4,24 @@ OPEN-PCM Expand finds least-cost builds of new generators, 4-hour batteries and 
 
 It is built on [OPEN-PCM](https://github.com/transitioneconomicsinstitute-commits/open-pcm), which supplies the case reader, calendar and LP builder.
 
-## What is in v0.2.0
+## What is in v0.3.0
+
+Version 0.3.0 adds what a two-stage hydro and transmission study needs. The base features from v0.2.0 follow.
+
+- **Whole hydro projects:** hydro candidates are binary by default (`binary=1`), so a project is built at its full size or not at all. Candidates sharing a `site` are mutually exclusive, which lets one site carry alternative dam heights. Any generator or line can be made binary with the `binary` column. With binaries the problem becomes a MILP, solved by HiGHS with `mip_gap` and `time_limit` options.
+- **River cascades and reservoirs:** `hydro_sites.csv` and `inflows.csv` add a monthly water balance per site, cyclic over the year. Turbined water and spill from a site flow to its `downstream` site, so an upstream reservoir raises output of every plant below it. Storage at a site exists only once its `reservoir` candidate is built, in proportion to the MW built. Hydro units convert water to energy with `mwh_per_hm3`.
+- **Hydro in the chronological PCM:** `hydro_plan()` solves the water balance on representative days and gives monthly energy per hydro unit. `pcm()` uses that plan, rations each month's energy over the chunks of the month, and carries the energy left from one chunk to the next.
+- **Long horizons:** fixed O&M (`fom_usd_kw_yr`), a `tail` of extra years after the last planning year for end effects, retirements (`retire` on existing generators and branches), and build-rate limits (`max_mw_per_year`).
+- **Fixed and excluded builds:** `fixed_builds` accepts `{name: MW}` or dated builds `{name: [(year, MW), ...]}`. `exclude` removes candidate types from the decision, for example hydro in Stage 2.
+- **Transmission costing:** candidate lines can be costed per km (`km`, `usd_per_km`) instead of per MW. Candidate lines to new buses let the plan connect new hydro sites.
+- **Cross-border trade:** `imports.csv` adds priced imports and exports at a node, with an annual energy cap.
+- **Representative days:** `rep_days(mode='peak_median')` takes the peak and median day of each month, and `extra_days` adds stress days.
+- **Outputs for adequacy checks:** hourly unserved energy and congested line-hours from `pcm()`, and `stress_days()` to pick the days to add back.
+- **Two-stage workflow:** `two_stage()` runs Stage 1 (usually zonal, long horizon, hydro decisions), fixes the chosen hydro projects with their years, runs Stage 2 (usually nodal, shorter horizon, transmission and the rest of the fleet), dispatches chosen years hour by hour, adds stress days and re-solves Stage 2. It reports both plans, the MW gap between them and their discounted costs over the Stage 2 years. Stage 2 cost includes the annuities of the fixed hydro, so the two totals compare like for like.
+- **Reserve shortfall:** a short system now shows priced reserve shortfall (`reserve_shortfall_usd_mwh`, default VOLL) instead of an infeasible solve.
+
+From v0.2.0:
+
 
 - **Candidates:** thermal, solar, wind, **4h BESS** (`type=bess`), and transmission lines.
 - **BESS:** state of charge, round-trip efficiency (`rte`, split evenly between charging and discharging), and a cyclic SOC on each representative day. Batteries can offer up and down reserves only if they have the stored energy (up) or the empty energy headroom (down) to hold them for `reserve_duration_h`.
@@ -22,11 +39,12 @@ It is built on [OPEN-PCM](https://github.com/transitioneconomicsinstitute-commit
 
 - No integer unit commitment, and no minimum up/down times (UC is linear relaxed, and only in the PCM check).
 - No N-1 or other security constraints, and no planning reserve margin or reliability (LOLE) constraint.
-- No retirements, lead times or build-rate limits. `first_year` on a candidate only sets the earliest year it can be built.
+- No lead times. `first_year` on a candidate only sets the earliest year it can be built.
 - Batteries have a fixed duration (`energy_hours`, default 4). Power and energy are not sized separately.
 - Candidate lines are transport links while they are being chosen. Their DC flow is only enforced once built.
-- No hydro reservoir chronology across PCM chunks (monthly hydro budgets are applied per window only), and no wheeling charges or reserve sharing between zones.
-- The 12 fixed representative days are not clustered or selected.
+- The water balance is monthly. Reservoir levels are not tracked hour by hour inside the PCM, which follows monthly energy from `hydro_plan()`.
+- No wheeling charges or reserve sharing between zones.
+- Representative days are fixed or peak and median days plus stress days. They are not clustered.
 
 ## Install
 
@@ -54,9 +72,27 @@ b = ge.expand_rolling(case, ge.rolling_years(2028, 2032), ckpt='ckpt')
 res = ge.pcm(case, 2032, ge.cum_builds(b, 2032))
 ```
 
+Two-stage run on the synthetic cascade:
+
+```
+python -m open_pcm_expand two-stage examples/cascade_zonal examples/cascade_nodal out_ts \
+    --years1 2032 2037 2042 2052 --years2 2032 2037 2042 2052 --pcm-years 2037 2052 --tail 20 --max-iter 1
+```
+
+```python
+r = ge.two_stage(ge.Case('examples/cascade_zonal'), ge.Case('examples/cascade_nodal'),
+                 years1=[2032, 2037, 2042, 2052, 2062, 2077], years2=[2032, 2037, 2042, 2052],
+                 pcm_years=[2037, 2052], tail=20, out='out_ts')
+r['fixed_hydro']; r['stage2']; r['pcm_summary']; r['gap']; r['cost1']; r['cost2']
+```
+
+This writes `stage1_builds.csv`, `stage2_builds.csv`, `fixed_hydro.csv`, `pcm_summary.csv`, `stage_gap_MW.csv`, `stage_gap_cost.csv` and `pcm_<year>_*.csv`.
+
 ## Example data
 
 `examples/synthetic_4node` is a **synthetic** four-node system made by `scripts/make_synthetic_case.py` (seed 42). It includes candidate plants, two 4h BESS candidates, two candidate lines, 4 %/yr demand growth and a three-scenario `stochastic` basis. All the numbers are invented for testing and do not describe any real power system. With these inputs the deterministic rolling plan builds solar, wind, CCGT and both lines but no batteries. The stochastic perfect-foresight plan also adds about 62 MW of 4h BESS at node 4 in 2032.
+
+`examples/cascade_zonal` and `examples/cascade_nodal` are a **synthetic** river cascade made by `scripts/make_cascade_case.py`. Three sites sit on one river. The top site carries a 900 hm3 reservoir that exists only if `hydro_top` is built, and the middle site has two exclusive options (70 MW or 110 MW). An existing 60 MW plant sits at the bottom, and HFO and diesel units retire during the horizon. The nodal version has seven buses, two of them new and reachable only by candidate lines costed per km. The numbers are invented and do not describe Liberia or any other real system.
 
 ## Case format
 
@@ -64,15 +100,21 @@ Same as OPEN-PCM, plus:
 
 | File | Columns |
 |---|---|
-| `candidates_gen.csv` | `name`, `node`, `type` (`thermal`, `solar`, `wind`, `bess`), `capex_usd_kw`, `life`, `max_mw`, optional `heat_rate`, `fuel_usd_mmbtu`, `vom`, `profile`, `min_frac`, `start_usd_mw`, `energy_hours`, `rte`, `first_year` |
-| `candidates_lines.csv` | `name`, `from`, `to`, `max_mw`, `x_pu`, `capex_usd_mw`, `life`, optional `first_year` |
+| `candidates_gen.csv` | `name`, `node`, `type` (`thermal`, `solar`, `wind`, `bess`, `hydro`), `capex_usd_kw`, `life`, `max_mw`, optional `heat_rate`, `fuel_usd_mmbtu`, `vom`, `profile`, `min_frac`, `start_usd_mw`, `energy_hours`, `rte`, `first_year`, `fom_usd_kw_yr`, `max_mw_per_year`, `binary`, `site`, `mwh_per_hm3` |
+| `candidates_lines.csv` | `name`, `from`, `to`, `max_mw`, `x_pu`, `capex_usd_mw` (or `km` and `usd_per_km`), `life`, optional `first_year`, `binary` |
+| `generators.csv` extra columns | `site`, `mwh_per_hm3` for hydro, `retire` (first year out of service) |
+| `branches.csv` extra column | `retire` |
+| `hydro_sites.csv` (optional) | `site`, `inflow` (column in `inflows.csv`), `downstream`, `storage_hm3`, `min_frac`, `init_frac`, `reservoir` (candidate that creates the storage) |
+| `inflows.csv` (with `hydro_sites.csv`) | `month`, then one column of monthly inflow (hm3) per inflow series |
+| `imports.csv` (optional) | `name`, `node`, `max_mw`, `price_usd_mwh`, optional `annual_gwh`, `first_year`, `export_max_mw`, `export_price_usd_mwh` |
 | `growth.csv` (optional) | `year`, `factor` |
 | `scenarios.csv` (optional) | `basis`, `name`, `load_factor`, `hydro_factor`, `prob` (probabilities sum to 1 per basis) |
 
-`case.json` options: `reserve_up_frac_load`, `reserve_down_frac_load`, `reserve_duration_h`, `bess_init_soc_frac`, `storage_rte`, `s_base_mva` (default 1, meaning `x_pu` is read directly in MW-per-radian terms).
+`case.json` options: `reserve_up_frac_load`, `reserve_down_frac_load`, `reserve_duration_h`, `bess_init_soc_frac`, `storage_rte`, `reserve_shortfall_usd_mwh`, `s_base_mva` (default 1, meaning `x_pu` is read directly in MW-per-radian terms).
 
 ## Tests
 
 ```
-python -m pytest -q
+python -m pytest -q            # all tests, about 30 s
+python -m pytest -q -m 'not slow'
 ```

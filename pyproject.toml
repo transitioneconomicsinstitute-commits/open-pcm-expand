@@ -3,7 +3,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 [project]
 name = "open-pcm-expand"
-version = "0.2.0"
+version = "0.3.0"
 description = "Multi-year economic expansion of generators, 4h batteries and transmission on top of open-pcm"
 readme = "README.md"
 license = {text = "MIT"}
@@ -16,3 +16,6 @@ test = ["pytest"]
 open-pcm-expand = "open_pcm_expand.__main__:main"
 [tool.setuptools]
 packages = ["open_pcm_expand"]
+
+[tool.pytest.ini_options]
+markers = ["slow: full two-stage run with chronological PCM (about a minute)"]

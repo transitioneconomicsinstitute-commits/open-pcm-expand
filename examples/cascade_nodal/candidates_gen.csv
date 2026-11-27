@@ -1,0 +1,7 @@
+name,node,type,capex_usd_kw,fom_usd_kw_yr,life,max_mw,vom,site,mwh_per_hm3,first_year,profile,max_mw_per_year,energy_hours,rte,heat_rate,fuel_usd_mmbtu
+hydro_mid_s,5,hydro,3200,40,80,70,1.0,mid,130.0,2031.0,,,,,,
+hydro_mid_l,5,hydro,2900,35,80,110,1.0,mid,130.0,2033.0,,,,,,
+hydro_top,6,hydro,4200,45,80,60,1.0,top,100.0,2036.0,,,,,,
+solar_city,1,solar,750,12,25,600,,,,,solar,40.0,,,,
+bess_city,1,bess,900,10,15,300,,,,,,,4.0,0.87,,
+engines_city,1,thermal,1000,20,25,400,6.0,,,,,,,,8.8,14.0
