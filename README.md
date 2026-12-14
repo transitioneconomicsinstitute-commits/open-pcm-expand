@@ -24,7 +24,7 @@ From v0.2.0:
 
 
 - **Candidates:** thermal, solar, wind, **4h BESS** (`type=bess`), and transmission lines.
-- **BESS:** state of charge, round-trip efficiency (`rte`, split evenly between charging and discharging), and a cyclic SOC on each representative day. Batteries can offer up and down reserves only if they have the stored energy (up) or the empty energy headroom (down) to hold them for `reserve_duration_h`.
+- **BESS and existing storage:** state of charge, round-trip efficiency (`rte`/`efficiency`, split evenly between charging and discharging), optional explicit `initial_mwh`, VOM, and a cyclic SOC on each representative day. Existing storage can be supplied in `storage.csv` or as `generators.csv` rows with `type=bess`/`storage`. Batteries can offer up and down reserves only if they have the stored energy (up) or the empty energy headroom (down) to hold them for `reserve_duration_h`.
 - **Reserves (optional):** system-wide up and down requirements set as a fraction of load (`reserve_up_frac_load`, `reserve_down_frac_load` in `case.json`). Thermal plants and BESS can supply them.
 - **Multi-year planning:**
   - `expand()`: perfect foresight in one LP. A build pays discounted annuities from the year it is commissioned to the last planning year. Each planning year's operations are weighted by the discount factors of the calendar years it stands for.
@@ -114,7 +114,8 @@ Same as OPEN-PCM, plus:
 |---|---|
 | `candidates_gen.csv` | `name`, `node`, `type` (`thermal`, `solar`, `wind`, `bess`, `hydro`), `capex_usd_kw`, `life`, `max_mw`, optional `heat_rate`, `fuel_usd_mmbtu`, `vom`, `profile`, `min_frac`, `start_usd_mw`, `energy_hours`, `rte`, `first_year`, `fom_usd_kw_yr`, `max_mw_per_year`, `binary`, `site`, `mwh_per_hm3`, `fuel`, `co2_t_per_mmbtu` |
 | `candidates_lines.csv` | `name`, `from`, `to`, `max_mw`, `x_pu`, `capex_usd_mw` (or `km` and `usd_per_km`), `life`, optional `first_year`, `binary`, `link_type` |
-| `generators.csv` extra columns | `site`, `mwh_per_hm3` for hydro, `retire` (first year out of service), `fuel`, `co2_t_per_mmbtu` for thermal |
+| `generators.csv` extra columns | `site`, `mwh_per_hm3` for hydro, `retire` (first year out of service), `fuel`, `co2_t_per_mmbtu` for thermal; for existing `bess`/`storage` rows `energy_hours` (or `mwh`), `rte` (or `efficiency`), `initial_mwh`, `vom`, `cod`/`retire` |
+| `storage.csv` (optional) | `name`, `node`, `mw` (symmetric charge/discharge MW), `mwh` (MWh), optional `efficiency` (roundtrip, default 1), `initial_mwh` (default 0), `vom` (default 0), `cod`, `retire` |
 | `fuel_prices.csv` (optional) | `fuel`, `year`, `month` (1-12), `price_per_mmbtu`, `currency` |
 | `carbon_prices.csv` (optional) | `year`, `month` (1-12), `price_per_tonne`, `currency` |
 | `branches.csv` extra column | `retire`, `link_type` |
@@ -127,6 +128,18 @@ Same as OPEN-PCM, plus:
 `link_type` on `branches.csv` and `candidates_lines.csv` is optional and case-insensitive: `ac` (the default when the column is absent or blank) or `dc` / `hvdc`. AC lines keep the DC power-flow angle equation. DC lines are controllable bidirectional links bounded by their capacity; they have no angle equation and do not join AC electrical islands for the reference angle, so an area connected only by DC stays a separate AC island. `x_pu` is ignored for DC links and is reported as NaN in flows results. Existing DC branches still need a positive `x_pu` because the core OPEN-PCM case validator requires one; treat it as a placeholder. DC candidate lines may leave `x_pu` blank. Losses are unchanged: `loss_pct` for existing branches and `line_loss_frac` from `case.json` for candidate lines.
 
 `case.json` options: `reserve_up_frac_load`, `reserve_down_frac_load`, `reserve_duration_h`, `bess_init_soc_frac`, `storage_rte`, `reserve_shortfall_usd_mwh`, `s_base_mva` (default 1, meaning `x_pu` is read directly in MW-per-radian terms), `currency` (default `USD`), `fuel_prices_path`, `carbon_prices_path`.
+
+## Existing storage: generators.csv and storage.csv
+
+Existing storage is included in expansion and chronological PCM dispatch. `storage.csv` uses the OPEN-PCM column names; `generators.csv` rows with `type` `bess` or `storage` are also accepted. Both forms preserve their efficiency convention:
+
+- `mw` is the symmetric charge and discharge power rating in MW; `mwh` (storage.csv) or `energy_hours` (generators.csv, default 4 h, or explicit `mwh`) sets the energy capacity in MWh.
+- Round-trip efficiency must lie in `(0,1]`. `storage.csv` follows OPEN-PCM 0.8: `efficiency` is applied on charging and discharge efficiency is 1, so explicit stored MWh retains the core meaning. Existing generator rows and candidates retain the legacy symmetric `sqrt(rte)` convention on charging and discharging. At non-unit efficiency the two forms therefore use different internal SOC conventions; do not copy energy ratings or initial SOC between conventions without conversion. If `rte` is omitted on an existing generator, `case.json` `storage_rte` (default 0.85) is used; storage.csv defaults to 1. If both `rte` and `efficiency` or both `mwh` and `energy_hours` are given they must agree.
+- `initial_mwh` is an optional explicit initial energy in MWh, and must lie between zero and the energy capacity. On representative days the storage stays cyclic per segment and initial energy is not used. In chronological blocks (`pcm()`), carried state from the previous chunk always takes precedence and is never reset at a chunk boundary; `initial_mwh` is used only for the first block when no carried state exists. Existing generators.csv rows without `initial_mwh` keep the legacy `bess_init_soc_frac * capacity` chronological default; storage.csv without `initial_mwh` defaults to 0.
+- `vom` is money/MWh applied to both charging and discharging, weighted consistently with other operating costs. Existing generator `cod`/`retire` (and optional `cod`/`retire` on storage.csv) determine year eligibility.
+- Power and energy capacities must be finite and positive; efficiency must be in `(0,1]`; `initial_mwh` must be finite, nonnegative and within capacity; node ids must exist; names/rows must be valid. Names must be unique across `storage.csv`, existing `generators.csv` rows and candidates, so collisions are rejected rather than double counted.
+
+Unsupported OPEN-PCM advanced storage features are rejected when non-default, never silently ignored: asymmetric `charge_mw`/`discharge_mw` (equal to `mw` is accepted), separate `charge_efficiency`/`discharge_efficiency`, `min_mwh > 0`, `availability_profile`, `standing_loss_per_h > 0`, `cycle_cost_usd_mwh > 0`, `terminal_mwh`, and `terminal_value_usd_mwh`. Zero defaults for `min_mwh`, `standing_loss_per_h` and `cycle_cost_usd_mwh` are accepted. Existing bess candidates keep the candidate schema (`energy_hours`, `rte`); an explicit `initial_mwh` on a candidate is rejected because candidate capacity is endogenous.
 
 ## Dated fuel and carbon prices
 
