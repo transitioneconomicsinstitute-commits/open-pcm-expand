@@ -78,6 +78,135 @@ def _parse_price_table(df, fname, columns, price_col, currency, key_cols):
         out[key]=price
     return out
 
+def _storage_num(v,fname,row,field,default=None,required=False,positive=False,nonnegative=False,allow_inf=False):
+    if _missing(v):
+        if required: raise ValueError(f'{fname} row {row}: missing or invalid {field} {v!r}')
+        return default
+    try: f=float(v)
+    except (TypeError,ValueError): raise ValueError(f'{fname} row {row}: invalid {field} {v!r}') from None
+    if not np.isfinite(f) and not (allow_inf and f==np.inf):
+        raise ValueError(f'{fname} row {row}: {field} must be finite, got {v!r}')
+    if positive and not f>0: raise ValueError(f'{fname} row {row}: {field} must be > 0, got {v!r}')
+    if nonnegative and f<0: raise ValueError(f'{fname} row {row}: {field} must be >= 0, got {v!r}')
+    return f
+
+def _asset_name(v,fname,row):
+    if _missing(v): raise ValueError(f'{fname} row {row}: missing or invalid name {v!r}')
+    name=str(v).strip()
+    if not name: raise ValueError(f'{fname} row {row}: missing or invalid name {v!r}')
+    return name
+
+def _reject_unsupported_storage(row,fname,row_no,mw):
+    """Reject non-default advanced OPEN-PCM storage features the expansion engine does not model."""
+    for field in ('charge_mw','discharge_mw'):
+        if not _missing(row.get(field)):
+            v=_storage_num(row.get(field),fname,row_no,field,positive=True)
+            if v!=mw:
+                raise ValueError(f'{fname} row {row_no}: unsupported asymmetric {field}={v:g}; symmetric power mw={mw:g} is required')
+    for field in ('charge_efficiency','discharge_efficiency'):
+        if not _missing(row.get(field)):
+            v=_storage_num(row.get(field),fname,row_no,field)
+            if not 0<v<=1: raise ValueError(f'{fname} row {row_no}: {field} must lie in (0,1], got {row.get(field)!r}')
+            raise ValueError(f'{fname} row {row_no}: unsupported advanced storage field {field}; only symmetric roundtrip efficiency is supported')
+    if not _missing(row.get('min_mwh')):
+        v=_storage_num(row.get('min_mwh'),fname,row_no,'min_mwh',nonnegative=True)
+        if v>0: raise ValueError(f'{fname} row {row_no}: unsupported advanced storage field min_mwh={v:g}; only min_mwh=0 is supported')
+    if not _missing(row.get('standing_loss_per_h')):
+        v=_storage_num(row.get('standing_loss_per_h'),fname,row_no,'standing_loss_per_h',nonnegative=True)
+        if v>=1: raise ValueError(f'{fname} row {row_no}: standing_loss_per_h must lie in [0,1), got {row.get("standing_loss_per_h")!r}')
+        if v>0: raise ValueError(f'{fname} row {row_no}: unsupported advanced storage field standing_loss_per_h={v:g}')
+    if not _missing(row.get('cycle_cost_usd_mwh')):
+        v=_storage_num(row.get('cycle_cost_usd_mwh'),fname,row_no,'cycle_cost_usd_mwh',nonnegative=True)
+        if v>0: raise ValueError(f'{fname} row {row_no}: unsupported advanced storage field cycle_cost_usd_mwh={v:g}')
+    if not _missing(row.get('availability_profile')):
+        raise ValueError(f'{fname} row {row_no}: unsupported advanced storage field availability_profile={row.get("availability_profile")!r}')
+    for field in ('terminal_mwh','terminal_value_usd_mwh'):
+        if not _missing(row.get(field)):
+            _storage_num(row.get(field),fname,row_no,field,nonnegative=True)
+            raise ValueError(f'{fname} row {row_no}: unsupported advanced storage field {field}={row.get(field)!r}')
+
+def _gen_bess_params(g,fname,row,mw):
+    """Parse storage parameters of an existing generator row with type bess/storage."""
+    has=lambda k: k in g and not _missing(g.get(k))
+    if has('rte') or has('efficiency'):
+        vals=[]
+        for k in ('rte','efficiency'):
+            if has(k):
+                v=_storage_num(g.get(k),fname,row,k)
+                if not np.isfinite(v) or not 0<v<=1:
+                    raise ValueError(f'{fname} row {row}: {k} must lie in (0,1], got {g.get(k)!r}')
+                vals.append((k,v))
+        if len(vals)==2 and not np.isclose(vals[0][1],vals[1][1]):
+            raise ValueError(f'{fname} row {row}: conflicting rte {vals[0][1]:g} and efficiency {vals[1][1]:g}')
+        rte=vals[0][1]
+    else:
+        rte=float('nan')
+    if has('mwh'):
+        mwh=_storage_num(g.get('mwh'),fname,row,'mwh',positive=True)
+        if has('energy_hours'):
+            eh=_storage_num(g.get('energy_hours'),fname,row,'energy_hours',positive=True)
+            if not np.isclose(mwh,mw*eh):
+                raise ValueError(f'{fname} row {row}: conflicting mwh {mwh:g} and energy_hours {eh:g} for mw {mw:g}')
+        else:
+            eh=mwh/mw
+    elif has('energy_hours'):
+        eh=_storage_num(g.get('energy_hours'),fname,row,'energy_hours',positive=True)
+        mwh=mw*eh
+    else:
+        eh=4.0; mwh=mw*eh
+    if has('initial_mwh'):
+        init=_storage_num(g.get('initial_mwh'),fname,row,'initial_mwh',nonnegative=True)
+        if init>mwh:
+            raise ValueError(f'{fname} row {row}: initial_mwh {init:g} exceeds storage capacity {mwh:g} MWh')
+    else:
+        init=None
+    vom=_storage_num(g.get('vom'),fname,row,'vom',default=0.0,nonnegative=True)
+    _reject_unsupported_storage(g,fname,row,mw)
+    return dict(eh=eh,rte=rte,init=init,vom=vom)
+
+def _storage_units(case,known_buses):
+    """Validated existing storage rows from storage.csv (OPEN-PCM schema) as engine bess units."""
+    st=getattr(case,'storage',None)
+    if st is None or len(st)==0: return []
+    fname='storage.csv'
+    for c in ('name','node','mw','mwh'):
+        if c not in st.columns: raise ValueError(f'{fname}: missing required column {c!r}')
+    out=[]
+    for i,r in enumerate(st.to_dict('records'),start=2):
+        name=_asset_name(r.get('name'),fname,i)
+        node=_table_int(r.get('node'),fname,i,'node')
+        if node not in known_buses: raise ValueError(f'{fname} row {i}: node {node} is not a node in nodes.csv')
+        mw=_storage_num(r.get('mw'),fname,i,'mw',required=True,positive=True)
+        mwh=_storage_num(r.get('mwh'),fname,i,'mwh',required=True,positive=True)
+        eff=_storage_num(r.get('efficiency'),fname,i,'efficiency',default=1.0)
+        if not np.isfinite(eff) or not 0<eff<=1:
+            raise ValueError(f'{fname} row {i}: efficiency must lie in (0,1], got {r.get("efficiency")!r}')
+        init=_storage_num(r.get('initial_mwh'),fname,i,'initial_mwh',default=0.0,nonnegative=True)
+        if init>mwh:
+            raise ValueError(f'{fname} row {i}: initial_mwh {init:g} exceeds mwh {mwh:g}')
+        vom=_storage_num(r.get('vom'),fname,i,'vom',default=0.0,nonnegative=True)
+        _reject_unsupported_storage(r,fname,i,mw)
+        cod=_storage_num(r.get('cod'),fname,i,'cod',default=0.0)
+        retire=_storage_num(r.get('retire'),fname,i,'retire',default=np.inf,allow_inf=True)
+        out.append(dict(name=name,bus=node,type='bess',cap=mw,inv=[],eh=mwh/mw,rte=eff,init=init,vom=vom,
+                        cod=cod,retire=retire,storage_source='storage.csv',eta_charge=eff,eta_discharge=1.0))
+    return out
+
+def _validate_asset_names(case,K,storage_units):
+    seen={}
+    def add(v,source):
+        if _missing(v): raise ValueError(f'{source}: missing or invalid name {v!r}')
+        name=str(v).strip()
+        if not name: raise ValueError(f'{source}: missing or invalid name {v!r}')
+        if name in seen:
+            raise ValueError(f'duplicate asset name {name!r} in {source} and {seen[name]}; '
+                             'storage, existing generators and candidates must have unique names')
+        seen[name]=source
+    for i,g in enumerate(case.generators.to_dict('records'),start=2):
+        add(g.get('name'),f'generators.csv row {i}')
+    for u in storage_units: add(u['name'],'storage.csv')
+    for k in K: add(k['name'],'candidates')
+
 def _price_context(case):
     """None when neither dated price file is supplied (legacy scalar fuel cost); otherwise parsed tables."""
     fdf=getattr(case,'fuel_prices',None); cdf=getattr(case,'carbon_prices',None)
@@ -209,15 +338,39 @@ def candidates(case):
     given per km (km, usd_per_km) instead of per MW."""
     K=[]
     if getattr(case,'cand_gen',None) is not None:
-        for r in case.cand_gen.to_dict('records'):
+        known=set(case.nodes.node.astype(int)) if getattr(case,'nodes',None) is not None and 'node' in case.nodes else None
+        for ri,r in enumerate(case.cand_gen.to_dict('records'),start=2):
             t=r['type']
             if t not in GEN_TYPES: raise ValueError(f'unsupported candidate type {t!r}')
             site=r.get('site'); site=None if site is None or site!=site or str(site).strip()=='' else str(site)
-            K.append(dict(kind='gen',name=r['name'],type=t,bus=int(r['node']),capex=float(r['capex_usd_kw'])*1e3,
-                fom=num(r.get('fom_usd_kw_yr'),0)*1e3,life=int(r['life']),mx=num(r.get('max_mw'),np.inf),
-                hr=num(r.get('heat_rate'),0),fp=num(r.get('fuel_usd_mmbtu'),0),vom=num(r.get('vom'),0),profile=r.get('profile'),
+            name=r['name']; bus=int(r['node']); mx=num(r.get('max_mw'),np.inf)
+            vom=num(r.get('vom'),0); eh=num(r.get('energy_hours'),4.0); rte=num(r.get('rte'),np.nan)
+            if t=='bess':
+                fname='candidates_gen.csv'
+                name=_asset_name(r.get('name'),fname,ri)
+                bus=_table_int(r.get('node'),fname,ri,'node')
+                if known is not None and bus not in known:
+                    raise ValueError(f'{fname} row {ri}: node {bus} is not a node in nodes.csv')
+                mx=_storage_num(r.get('max_mw'),fname,ri,'max_mw',default=np.inf,nonnegative=True,allow_inf=True)
+                eh=_storage_num(r.get('energy_hours'),fname,ri,'energy_hours',default=4.0,positive=True)
+                rte=_storage_num(r.get('rte'),fname,ri,'rte',default=np.nan)
+                if rte==rte and not 0<rte<=1:
+                    raise ValueError(f'{fname} row {ri}: rte must lie in (0,1], got {r.get("rte")!r}')
+                if not _missing(r.get('efficiency')):
+                    eff=_storage_num(r.get('efficiency'),fname,ri,'efficiency')
+                    if not 0<eff<=1: raise ValueError(f'{fname} row {ri}: efficiency must lie in (0,1], got {r.get("efficiency")!r}')
+                    if rte==rte and not np.isclose(rte,eff): raise ValueError(f'{fname} row {ri}: conflicting rte {rte:g} and efficiency {eff:g}')
+                    rte=eff
+                if not _missing(r.get('initial_mwh')):
+                    _storage_num(r.get('initial_mwh'),fname,ri,'initial_mwh',nonnegative=True)
+                    raise ValueError(f'{fname} row {ri}: unsupported explicit initial_mwh for candidate storage; use bess_init_soc_frac')
+                vom=_storage_num(r.get('vom'),fname,ri,'vom',default=0.0,nonnegative=True)
+                _reject_unsupported_storage(r,fname,ri,mx)
+            K.append(dict(kind='gen',name=name,type=t,bus=bus,capex=float(r['capex_usd_kw'])*1e3,
+                fom=num(r.get('fom_usd_kw_yr'),0)*1e3,life=int(r['life']),mx=mx,
+                hr=num(r.get('heat_rate'),0),fp=num(r.get('fuel_usd_mmbtu'),0),vom=vom,profile=r.get('profile'),
                 fuel=_optional_text(r.get('fuel')),co2=_optional_raw(r.get('co2_t_per_mmbtu')),
-                mf=num(r.get('min_frac'),0),st=num(r.get('start_usd_mw'),0),eh=num(r.get('energy_hours'),4.0),rte=num(r.get('rte'),np.nan),
+                mf=num(r.get('min_frac'),0),st=num(r.get('start_usd_mw'),0),eh=eh,rte=rte,
                 first_year=int(num(r.get('first_year'),0)),rate=num(r.get('max_mw_per_year'),np.inf),
                 binary=bool(num(r.get('binary'),1 if t=='hydro' else 0)),site=site,
                 conv=num(r.get('mwh_per_hm3'),np.nan)))
@@ -261,9 +414,12 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
     or name is in `exclude` are not offered. fixed_builds: {candidate: MW} or {candidate: [(year, MW)]}."""
     c=case.cfg; DISC=c['discount_rate']; BY=c['base_year']; RTE=c.get('storage_rte',0.85)
     rfrac=float(c.get('reserve_up_frac_load',0.0)); dfrac=float(c.get('reserve_down_frac_load',0.0)); dur=float(c.get('reserve_duration_h',1.0))
-    f0=float(c.get('bess_init_soc_frac',0.5)); SB=float(c.get('s_base_mva',1.0))
+    f0=float(c.get('bess_init_soc_frac',0.5))
+    if not np.isfinite(f0) or not 0<=f0<=1: raise ValueError('bess_init_soc_frac must lie in [0,1]')
+    SB=float(c.get('s_base_mva',1.0))
     nid=case.nodes.node.values.astype(int); ni={b:i for i,b in enumerate(nid)}; N=len(nid)
     K=candidates(case); pctx=_price_context(case); lp=LP(threads); fbv,fixed_names=fixed_lookup(fixed_builds); out=dict(blocks=[],K=K); NV={}; BV={}
+    storage_rows=_storage_units(case,set(ni)); _validate_asset_names(case,K,storage_rows)
     hyd=case.hydro.set_index('month') if getattr(case,'hydro',None) is not None else None
     SITES=sites_table(case); infl=case.inflows.set_index('month') if SITES is not None else None
     imports=getattr(case,'imports',None)
@@ -310,20 +466,30 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
         prev=np.array([t for s0,s1 in B['seg'] for t in range(s0+1,s1)],int); pm=prev-1
         firsts=np.array([s0 for s0,_ in B['seg']]); lasts=np.array([s1-1 for _,s1 in B['seg']])
         units=[]
-        for g in case.generators.to_dict('records'):
+        for gi,g in enumerate(case.generators.to_dict('records'),start=2):
             if num(g.get('cod'),0)>y: continue
             if num(g.get('retire'),np.inf)<=y: continue
             t=g['type']; t='bess' if t=='storage' else t
             site=g.get('site'); site=None if site is None or site!=site or str(site).strip()=='' else str(site)
-            units.append(dict(name=g['name'],bus=int(g['node']),type=t,cap=float(g['mw']),inv=[],hr=num(g.get('heat_rate'),0),
-                fp=num(g.get('fuel_usd_mmbtu'),0),vom=num(g.get('vom'),0),mf=num(g.get('min_frac'),0),st=num(g.get('start_usd_mw'),0),
-                profile=g.get('profile'),eh=num(g.get('energy_hours'),4.0),rte=np.nan,site=site,conv=num(g.get('mwh_per_hm3'),np.nan),
+            bus=int(g['node']); cap=float(g['mw']); eh=num(g.get('energy_hours'),4.0); rte=np.nan; init=None; vom=num(g.get('vom'),0)
+            if t=='bess':
+                cap=_storage_num(g.get('mw'),'generators.csv',gi,'mw',required=True,positive=True)
+                bus=_table_int(g.get('node'),'generators.csv',gi,'node')
+                if bus not in ni: raise ValueError(f'generators.csv row {gi}: node {bus} is not a node in nodes.csv')
+                bp=_gen_bess_params(g,'generators.csv',gi,cap)
+                eh,rte,init,vom=bp['eh'],bp['rte'],bp['init'],bp['vom']
+            units.append(dict(name=g['name'],bus=bus,type=t,cap=cap,inv=[],hr=num(g.get('heat_rate'),0),
+                fp=num(g.get('fuel_usd_mmbtu'),0),vom=vom,mf=num(g.get('min_frac'),0),st=num(g.get('start_usd_mw'),0),
+                profile=g.get('profile'),eh=eh,rte=rte,init=init,site=site,conv=num(g.get('mwh_per_hm3'),np.nan),
                 fuel=_optional_text(g.get('fuel')),co2=_optional_raw(g.get('co2_t_per_mmbtu'))))
         for k in K:
             if k['kind']!='gen': continue
             capf=fbv(k['name'],y); inv=capexpr(k['name'],y)
             if capf<1e-3 and not inv: continue
             units.append(dict(k,cap=capf,inv=inv))
+        for srow in storage_rows:
+            if srow['cod']>y or srow['retire']<=y: continue
+            units.append({k:v for k,v in srow.items() if k not in ('cod','retire')})
         gout=[]; turb={}  # turbined water by site: list of (var, weight vector) per unit
         for u in units:
             b=ni[u['bus']]; cap=u['cap']; inv=u['inv']; t=u['type']; u['key']=f"{u['name']}|{u['bus']}"
@@ -368,24 +534,41 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
                         r=lp.rows((),-np.inf,cap*frac); lp.a(r,g[ix],wph[ix])
                         for iv in inv: lp.a(r,iv,-frac)
             elif t=='bess':
-                E=u['eh']; eta=np.sqrt(u['rte'] if u['rte']==u['rte'] else RTE)
-                g=lp.var((T,)); ch=lp.var((T,)); soc=lp.var((T,)); exu=[]; exd=[]
+                E=float(u['eh']); rte=u.get('rte',np.nan)
+                if rte is None or rte!=rte: rte=RTE
+                if not np.isfinite(rte) or not 0<rte<=1:
+                    raise ValueError(f"storage unit {u['name']!r}: efficiency/rte must lie in (0,1], got {rte!r}")
+                if not np.isfinite(E) or E<=0:
+                    raise ValueError(f"storage unit {u['name']!r}: energy capacity must be finite and positive")
+                eta=u.get('eta_charge',np.sqrt(rte)); eta_dis=u.get('eta_discharge',np.sqrt(rte))
+                g=lp.var((T,),u['vom']*w); ch=lp.var((T,),u['vom']*w); soc=lp.var((T,)); exu=[]; exd=[]
                 if rup is not None: ru=lp.var((T,),0.01*w); lp.a(rup,ru); exu=[ru]
                 if rdn is not None: rd=lp.var((T,),0.01*w); lp.a(rdn,rd); exd=[rd]
                 capcon(g,extra=exu); capcon(ch,extra=exd); capcon(soc,np.full(T,E)); u['_soc']=soc; u['_ch']=ch
                 # reserves deliverable for `dur` hours: up from stored energy, down into energy headroom
-                if exu: r=lp.rows((T,),0,np.inf); lp.a(r,soc); lp.a(r,exu[0],-dur/eta)
+                if exu: r=lp.rows((T,),0,np.inf); lp.a(r,soc); lp.a(r,exu[0],-dur/eta_dis)
                 if exd:
                     r=lp.rows((T,),-np.inf,E*cap); lp.a(r,soc); lp.a(r,exd[0],dur*eta)
                     for iv in inv: lp.a(r,iv,-E)
-                if len(prev): r=lp.rows((len(prev),),0,0); lp.a(r,soc[prev]); lp.a(r,soc[pm],-1); lp.a(r,ch[prev],-eta); lp.a(r,g[prev],1/eta)
+                if len(prev): r=lp.rows((len(prev),),0,0); lp.a(r,soc[prev]); lp.a(r,soc[pm],-1); lp.a(r,ch[prev],-eta); lp.a(r,g[prev],1/eta_dis)
                 if chrono:
-                    s0=st.get('soc',{}).get(u['key']); v0=f0*E*cap if s0 is None else s0
-                    r=lp.rows((1,),v0,v0); lp.a(r,soc[firsts]); lp.a(r,ch[firsts],-eta); lp.a(r,g[firsts],1/eta)
-                    if s0 is None:
+                    s0=st.get('soc',{}).get(u['key'])
+                    if s0 is not None:
+                        v0=float(s0)
+                        if not np.isfinite(v0) or v0<0 or (not inv and v0>E*cap+1e-6):
+                            raise ValueError(f"storage unit {u['name']!r}: carried energy outside storage capacity")
+                        if inv:
+                            r=lp.rows((),-np.inf,E*cap-v0)
+                            for iv in inv: lp.a(r,iv,-E)
+                    elif u.get('init') is not None:
+                        v0=float(u['init'])
+                    else:
+                        v0=f0*E*cap
+                    r=lp.rows((1,),v0,v0); lp.a(r,soc[firsts]); lp.a(r,ch[firsts],-eta); lp.a(r,g[firsts],1/eta_dis)
+                    if s0 is None and u.get('init') is None:
                         for iv in inv: lp.a(r,iv,-f0*E)
                 else:  # representative days: cyclic per segment
-                    r=lp.rows((len(firsts),),0,0); lp.a(r,soc[firsts]); lp.a(r,soc[lasts],-1); lp.a(r,ch[firsts],-eta); lp.a(r,g[firsts],1/eta)
+                    r=lp.rows((len(firsts),),0,0); lp.a(r,soc[firsts]); lp.a(r,soc[lasts],-1); lp.a(r,ch[firsts],-eta); lp.a(r,g[firsts],1/eta_dis)
                 lp.a(bal[b],ch,-1)
             else: raise ValueError(f'unknown generator type {t!r}')
             lp.a(bal[b],g); gout.append((u,g))
