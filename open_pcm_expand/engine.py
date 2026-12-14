@@ -7,9 +7,21 @@ Solved with HiGHS through open-pcm's LP builder, using all CPU cores by default.
 (whole hydro projects, lumpy lines) turn the problem into a MILP."""
 import os, numpy as np, pandas as pd, scipy.sparse as sp, scipy.sparse.csgraph
 from open_pcm.lp import LP as _LP
-from open_pcm.case import crf, num, CAL
+from open_pcm.case import crf, num
+try:
+    from open_pcm.case import CAL
+except ImportError:  # open-pcm 0.8 dropped CAL; keep the same non-leap reference calendar
+    CAL=pd.date_range('2001-01-01',periods=8760,freq='h')
 
 GEN_TYPES=('thermal','solar','wind','bess','hydro')
+
+def link_type(v):
+    """Normalise the optional `link_type` of a branch or candidate line: `ac` (default) or `dc`/`hvdc`."""
+    if v is None or (isinstance(v,float) and v!=v): return 'ac'
+    s=str(v).strip().lower()
+    if s in ('','ac','ac_line','acline'): return 'ac'
+    if s in ('dc','hvdc','dc_line','dcline'): return 'dc'
+    raise ValueError(f'unsupported link_type {v!r}; expected ac or dc')
 
 def default_threads():
     """CPU cores available to this process (affinity-aware), overridable with OPEN_PCM_THREADS."""
@@ -70,8 +82,10 @@ def candidates(case):
         for r in case.cand_lines.to_dict('records'):
             mx=float(r['max_mw']); km=num(r.get('km'),np.nan); upk=num(r.get('usd_per_km'),np.nan)
             capex=km*upk/mx if km==km and upk==upk else float(r['capex_usd_mw'])
+            lt=link_type(r.get('link_type'))
+            x=num(r.get('x_pu'),np.nan) if lt=='dc' else float(r['x_pu'])
             K.append(dict(kind='line',name=r['name'],type='line',frm=int(r['from']),to=int(r['to']),capex=capex,fom=0.,
-                life=int(r['life']),mx=mx,x=float(r['x_pu']),first_year=int(num(r.get('first_year'),0)),rate=np.inf,
+                life=int(r['life']),mx=mx,x=x,link_type=lt,first_year=int(num(r.get('first_year'),0)),rate=np.inf,
                 binary=bool(num(r.get('binary'),0)),site=None))
     return K
 
@@ -272,23 +286,31 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
                 if emx>0:
                     ge=lp.var((T,),-num(r_.get('export_price_usd_mwh'),0)*w,0,emx); lp.a(bal[b],ge,-1)
                     u=dict(name=r_['name']+'_export',bus=int(r_['node']),type='export',key=f"{r_['name']}_export|{int(r_['node'])}"); IMP.append((u,ge))
-        # network: existing branches and built candidate lines get DC power flow
+        # network: existing branches and built candidate lines. AC lines get the DC power-flow angle equation;
+        # HVDC lines are controllable bidirectional transport links (no angle equation, losses in the nodal balance).
         th=lp.var((N,T),0,-np.inf,np.inf); lines=[]; fc=c['flow_cost_usd_mwh']
         for r in case.branches.to_dict('records'):
             if num(r.get('cod'),0)<=y and num(r.get('retire'),np.inf)>y:
-                lines.append((int(r['from']),int(r['to']),float(r['MVA']),num(r.get('loss_pct'),c['line_loss_frac']*100)/100,float(r['x_pu']),r.get('name','existing')))
-        for k in K:  # built MW read as parallel circuits of the design: susceptance scales with the built fraction
+                lt=link_type(r.get('link_type'))
+                x=np.nan if lt=='dc' else float(r['x_pu'])  # x_pu is ignored (and reported as NaN) for HVDC
+                lines.append((int(r['from']),int(r['to']),float(r['MVA']),num(r.get('loss_pct'),c['line_loss_frac']*100)/100,
+                              x,r.get('name','existing'),lt))
+        for k in K:  # built MW read as parallel circuits of the design for AC lines; HVDC keeps its own x ignored
             mw=fbv(k['name'],y)
             if k['kind']=='line' and mw>1:
-                lines.append((k['frm'],k['to'],mw,c['line_loss_frac'],k['x']*k['mx']/mw,k['name']))
+                x=np.nan if k['link_type']=='dc' else k['x']*k['mx']/mw
+                lines.append((k['frm'],k['to'],mw,c['line_loss_frac'],x,k['name'],k['link_type']))
         LV=[]
-        for (a_,b_,mva,loss,x,nm) in lines:
+        for (a_,b_,mva,loss,x,nm,lt) in lines:
             ia,ib=ni[a_],ni[b_]; fp=lp.var((T,),fc*w,0,mva); fm=lp.var((T,),fc*w,0,mva)
-            r=lp.rows((T,),0,0); lp.a(r,fp); lp.a(r,fm,-1); lp.a(r,th[ia],-SB/x); lp.a(r,th[ib],SB/x)
-            lp.a(bal[ia],fp,-1); lp.a(bal[ia],fm,1-loss); lp.a(bal[ib],fp,1-loss); lp.a(bal[ib],fm,-1); LV.append((a_,b_,mva,nm,fp,fm,x))
-        A=sp.coo_matrix((np.ones(len(lines)),([ni[l[0]] for l in lines],[ni[l[1]] for l in lines])),shape=(N,N))
+            if lt=='ac':
+                r=lp.rows((T,),0,0); lp.a(r,fp); lp.a(r,fm,-1); lp.a(r,th[ia],-SB/x); lp.a(r,th[ib],SB/x)
+            lp.a(bal[ia],fp,-1); lp.a(bal[ia],fm,1-loss); lp.a(bal[ib],fp,1-loss); lp.a(bal[ib],fm,-1)
+            LV.append((a_,b_,mva,nm,fp,fm,x,lt))
+        ac=[l for l in lines if l[6]=='ac']  # HVDC links do not join AC electrical islands
+        A=sp.coo_matrix((np.ones(len(ac)),([ni[l[0]] for l in ac],[ni[l[1]] for l in ac])),shape=(N,N))
         _,lab=sp.csgraph.connected_components(A,directed=False)
-        for cmp in np.unique(lab):  # one reference angle per electrical island
+        for cmp in np.unique(lab):  # one reference angle per AC electrical island
             i0=int(np.where(lab==cmp)[0][0]); rr=lp.rows((T,),0,0); lp.a(rr,th[i0])
         CL=[]
         if invest:  # unbuilt candidate lines are transport links during expansion
@@ -335,7 +357,7 @@ def extract(m,keep,off):
     gen=pd.DataFrame([dict(name=u['name'],node=u['bus'],type=u['type'],MWh=float(x[g[T]].sum())) for u,g in b['units']])
     use=pd.DataFrame(dict(node=nid,unserved_MWh=x[b['use'][:,T]].sum(1),load_MWh=b['L'][:,T].sum(1),spill_MWh=x[b['spill'][:,T]].sum(1)))
     uh=pd.DataFrame(dict(hour=np.arange(off,off+keep),unserved_MW=x[b['use'][:,T]].sum(0)))
-    fl=pd.DataFrame([dict(name=l[3],frm=l[0],to=l[1],MVA=l[2],x_pu=l[6],fwd_MWh=float(x[l[4][T]].sum()),rev_MWh=float(x[l[5][T]].sum()),
+    fl=pd.DataFrame([dict(name=l[3],frm=l[0],to=l[1],MVA=l[2],x_pu=l[6],link_type=l[7],fwd_MWh=float(x[l[4][T]].sum()),rev_MWh=float(x[l[5][T]].sum()),
         cong_hrs=int(((x[l[4][T]]>=l[2]*0.999)|(x[l[5][T]]>=l[2]*0.999)).sum())) for l in b['lines']])
     ch=pd.DataFrame([dict(hour=off+t,name=l[3]) for l in b['lines'] for t in range(keep)
         if x[l[4][t]]>=l[2]*0.999 or x[l[5][t]]>=l[2]*0.999],columns=['hour','name'])
