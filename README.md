@@ -1,6 +1,6 @@
 # OPEN-PCM Expand
 
-OPEN-PCM Expand finds least-cost builds of new generators, 4-hour batteries and transmission lines for a power system. Builds are co-optimised with hourly operations on 12 representative days (the 15th of each month, weighted by days in the month). It is solved as one linear program with HiGHS, using all CPU cores by default.
+OPEN-PCM Expand finds least-cost builds of new generators, 4-hour batteries and transmission lines for a power system. Builds are co-optimised with hourly operations on 12 representative days (the 15th of each month, weighted by days in the month). It is solved as one linear program with HiGHS by default, using all CPU cores by default. An optional Gurobi backend can be selected when Gurobi is installed and licensed.
 
 It is built on [OPEN-PCM](https://github.com/transitioneconomicsinstitute-commits/open-pcm), which supplies the case reader, calendar and LP builder.
 
@@ -34,6 +34,18 @@ From v0.2.0:
 - **Post-build PCM check:** `pcm()` re-runs chronological dispatch on the chosen builds for the full year in chunks (default 168 h plus 24 h look-ahead). It carries BESS SOC and committed thermal MW from one chunk to the next, uses a linear relaxed unit commitment, and writes optional per-chunk checkpoints.
 - **Demand growth:** `growth.csv` (`year, factor`) scales nodal peaks. Without it, the `demand_growth` setting from open-pcm applies.
 - **Threads:** HiGHS uses every core available to the process. Override this with `OPEN_PCM_THREADS` or `--threads`.
+
+## Optional Gurobi backend
+
+HiGHS remains the default. Select Gurobi with the environment variable `OPEN_PCM_SOLVER=gurobi` or the LP constructor option `engine.LP(solver='gurobi')` (`highs` or `gurobi`; anything else raises `ValueError`). Gurobi must be installed and licensed; if it is missing or unlicensed the solve raises instead of falling back to HiGHS. The backend uses the same sparse LP columns, bounds, row bounds and binary candidates as HiGHS, translates equality, lower-only, upper-only and ranged rows, and returns row duals in original row order and sign.
+
+For a MILP, Gurobi first solves the integer problem and keeps its original status and gap in `model['report']` / `model['lp'].report` (`mip_status`, `mip_gap`, `mip_obj`). It then fixes the integer candidate variables at the incumbent values and re-solves the continuous LP for dispatch prices. Those duals are conditional on the chosen integer builds (the fixed-integer dispatch LP), not global MIP duals or a value-function envelope. Time/gap inputs are validated (`mip_gap` finite and >= 0; `time_limit` finite and >= 0), and an infeasible or no-incumbent solve is never reported as `Feasible`. Gurobi runs with an empty environment and `OutputFlag=0` set before start to suppress license output; license values are never read or printed.
+
+Gurobi parity tests are gated on the licensed servers:
+
+```
+RUN_GUROBI_TESTS=1 python -m pytest -q tests/test_gurobi.py
+```
 
 ## Not in it (yet)
 
