@@ -112,9 +112,11 @@ Same as OPEN-PCM, plus:
 
 | File | Columns |
 |---|---|
-| `candidates_gen.csv` | `name`, `node`, `type` (`thermal`, `solar`, `wind`, `bess`, `hydro`), `capex_usd_kw`, `life`, `max_mw`, optional `heat_rate`, `fuel_usd_mmbtu`, `vom`, `profile`, `min_frac`, `start_usd_mw`, `energy_hours`, `rte`, `first_year`, `fom_usd_kw_yr`, `max_mw_per_year`, `binary`, `site`, `mwh_per_hm3` |
+| `candidates_gen.csv` | `name`, `node`, `type` (`thermal`, `solar`, `wind`, `bess`, `hydro`), `capex_usd_kw`, `life`, `max_mw`, optional `heat_rate`, `fuel_usd_mmbtu`, `vom`, `profile`, `min_frac`, `start_usd_mw`, `energy_hours`, `rte`, `first_year`, `fom_usd_kw_yr`, `max_mw_per_year`, `binary`, `site`, `mwh_per_hm3`, `fuel`, `co2_t_per_mmbtu` |
 | `candidates_lines.csv` | `name`, `from`, `to`, `max_mw`, `x_pu`, `capex_usd_mw` (or `km` and `usd_per_km`), `life`, optional `first_year`, `binary`, `link_type` |
-| `generators.csv` extra columns | `site`, `mwh_per_hm3` for hydro, `retire` (first year out of service) |
+| `generators.csv` extra columns | `site`, `mwh_per_hm3` for hydro, `retire` (first year out of service), `fuel`, `co2_t_per_mmbtu` for thermal |
+| `fuel_prices.csv` (optional) | `fuel`, `year`, `month` (1-12), `price_per_mmbtu`, `currency` |
+| `carbon_prices.csv` (optional) | `year`, `month` (1-12), `price_per_tonne`, `currency` |
 | `branches.csv` extra column | `retire`, `link_type` |
 | `hydro_sites.csv` (optional) | `site`, `inflow` (column in `inflows.csv`), `downstream`, `storage_hm3`, `min_frac`, `init_frac`, `reservoir` (candidate that creates the storage) |
 | `inflows.csv` (with `hydro_sites.csv`) | `month`, then one column of monthly inflow (hm3) per inflow series |
@@ -124,7 +126,22 @@ Same as OPEN-PCM, plus:
 
 `link_type` on `branches.csv` and `candidates_lines.csv` is optional and case-insensitive: `ac` (the default when the column is absent or blank) or `dc` / `hvdc`. AC lines keep the DC power-flow angle equation. DC lines are controllable bidirectional links bounded by their capacity; they have no angle equation and do not join AC electrical islands for the reference angle, so an area connected only by DC stays a separate AC island. `x_pu` is ignored for DC links and is reported as NaN in flows results. Existing DC branches still need a positive `x_pu` because the core OPEN-PCM case validator requires one; treat it as a placeholder. DC candidate lines may leave `x_pu` blank. Losses are unchanged: `loss_pct` for existing branches and `line_loss_frac` from `case.json` for candidate lines.
 
-`case.json` options: `reserve_up_frac_load`, `reserve_down_frac_load`, `reserve_duration_h`, `bess_init_soc_frac`, `storage_rte`, `reserve_shortfall_usd_mwh`, `s_base_mva` (default 1, meaning `x_pu` is read directly in MW-per-radian terms).
+`case.json` options: `reserve_up_frac_load`, `reserve_down_frac_load`, `reserve_duration_h`, `bess_init_soc_frac`, `storage_rte`, `reserve_shortfall_usd_mwh`, `s_base_mva` (default 1, meaning `x_pu` is read directly in MW-per-radian terms), `currency` (default `USD`), `fuel_prices_path`, `carbon_prices_path`.
+
+## Dated fuel and carbon prices
+
+By default, when no price files are supplied, thermal operating cost is unchanged: `heat_rate * fuel_usd_mmbtu + vom` money/MWh. To give explicit year/month prices, supply `fuel_prices.csv` and/or `carbon_prices.csv` in the case folder (or `fuel_prices_path` / `carbon_prices_path` in `case.json` or the `Case(..., fuel_prices_path=..., carbon_prices_path=...)` keyword arguments). Schema:
+
+- `fuel_prices.csv`: `fuel,year,month,price_per_mmbtu,currency`
+- `carbon_prices.csv`: `year,month,price_per_tonne,currency`
+
+Thermal rows in `generators.csv` and `candidates_gen.csv` then name a fuel with `fuel` and give `co2_t_per_mmbtu` (finite, nonnegative; zero is valid for nuclear or hydrogen). When either price file is supplied, every thermal unit used in a block must have both fields. For each block's exact year and calendar month, operating cost is:
+
+`heat_rate * fuel_price + heat_rate * co2_t_per_mmbtu * carbon_price + vom` (money/MWh)
+
+Carbon is applied once; `heat_rate * co2_t_per_mmbtu` is tonnes/MWh. This applies identically to existing, fixed and endogenous candidate thermal units. Every fuel/year and carbon year used must have all 12 months in its table; a missing future year or month is rejected before solving, with no prior-year fallback or interpolation. Duplicate keys, non-finite or negative prices, unknown columns/units, currencies other than USD/EUR, and table currencies that do not exactly match `case.json` `currency` are rejected. There is no implicit FX conversion. All monetary inputs (including legacy columns spelled `*_usd_*` such as `fuel_usd_mmbtu`, and dated price tables) must be in the same declared currency and one declared real-terms money basis; no inflation conversion is applied, so the caller must use a consistent real money basis for all costs.
+
+Set `require_dated_prices: true` in `case.json` for a reference case that requires both paths; then absent fuel or carbon files fail instead of allowing the optional legacy scalar fallback.
 
 ## Tests
 
