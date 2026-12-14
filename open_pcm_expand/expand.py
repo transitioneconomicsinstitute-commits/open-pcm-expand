@@ -283,6 +283,7 @@ def _total_cost(m,case,until):
 def _block_cols(b):
     """Operating columns of a block: dispatch, flows, unserved energy and imports (all priced per hour)."""
     cols=[np.asarray(g).ravel() for _,g in b['units']]+[np.asarray(g).ravel() for _,g in b.get('imports',[])]
+    cols+=[np.asarray(u['_ch']).ravel() for u,_ in b['units'] if '_ch' in u]
     cols+=[np.asarray(l[4]).ravel() for l in b['lines']]+[np.asarray(l[5]).ravel() for l in b['lines']]
     cols+=[np.asarray(c[1]).ravel() for c in b['cl']]+[np.asarray(c[2]).ravel() for c in b['cl']]+[np.asarray(b['use']).ravel()]
     return np.unique(np.concatenate(cols))
