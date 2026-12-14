@@ -3,8 +3,9 @@
 A model is a list of blocks. Each block is a set of hours of one year with an objective weight per hour.
 Blocks are either representative (several cyclic segments, e.g. 12 rep days) or chronological (one segment
 with a carried `state`: BESS state of charge, committed MW and hydro energy left from the previous chunk).
-Solved with HiGHS through open-pcm's LP builder, using all CPU cores by default. Binary candidates
-(whole hydro projects, lumpy lines) turn the problem into a MILP."""
+Solved with HiGHS through open-pcm's LP builder, using all CPU cores by default, or optionally Gurobi
+(OPEN_PCM_SOLVER=gurobi or LP(solver='gurobi')). Binary candidates (whole hydro projects, lumpy lines)
+turn the problem into a MILP."""
 import os, numpy as np, pandas as pd, scipy.sparse as sp, scipy.sparse.csgraph
 from open_pcm.lp import LP as _LP
 from open_pcm.case import crf, num
@@ -30,13 +31,35 @@ def default_threads():
     try: return max(1,len(os.sched_getaffinity(0)))
     except AttributeError: return max(1,os.cpu_count() or 1)
 
+def solver_name(solver=None):
+    """Solver backend: 'highs' (default) or 'gurobi'. `solver` overrides OPEN_PCM_SOLVER."""
+    v=solver if solver is not None else os.environ.get('OPEN_PCM_SOLVER','highs')
+    v='' if v is None else str(v).strip().lower()
+    if v in ('','highs'): return 'highs'
+    if v=='gurobi': return 'gurobi'
+    raise ValueError(f"unsupported solver {solver if solver is not None else v!r}; expected 'highs' or 'gurobi'")
+
+def _solve_params(mip_gap,time_limit):
+    try: g=float(mip_gap)
+    except (TypeError,ValueError): raise ValueError('mip_gap must be a finite number >= 0') from None
+    if not np.isfinite(g) or g<0: raise ValueError('mip_gap must be a finite number >= 0')
+    if time_limit is not None:
+        try: t=float(time_limit)
+        except (TypeError,ValueError): raise ValueError('time_limit must be finite and >= 0') from None
+        if not np.isfinite(t) or t<0: raise ValueError('time_limit must be finite and >= 0')
+    return g, (None if time_limit is None else float(time_limit))
+
 class LP(_LP):
-    """open-pcm LP with a HiGHS thread count (default: all cores) and optional integer columns."""
-    def __init__(s,threads=None):
-        super().__init__(); s.threads=threads or default_threads(); s.integ=[]
+    """open-pcm LP with a HiGHS/Gurobi thread count (default: all cores), optional solver and integer columns."""
+    def __init__(s,threads=None,solver=None):
+        super().__init__(); s.threads=threads or default_threads(); s.integ=[]; s.solver=solver_name(solver)
     def ivar(s,shape,cost=0.,lb=0.,ub=1.):
         v=s.var(shape,cost,lb,ub); s.integ.append(np.asarray(v).ravel()); return v
     def solve(s,method='ipm',mip_gap=1e-4,time_limit=None):
+        mip_gap,time_limit=_solve_params(mip_gap,time_limit)
+        if s.solver=='gurobi':
+            from . import gurobi_backend
+            return gurobi_backend.solve(s,method=method,mip_gap=mip_gap,time_limit=time_limit)
         import highspy
         A=sp.csr_matrix((np.concatenate(s.V),(np.concatenate(s.I),np.concatenate(s.J))),shape=(s.m,s.n))
         lp=highspy.HighsLp(); lp.num_col_=s.n; lp.num_row_=s.m
@@ -331,6 +354,8 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
 def solve(model,method='ipm',mip_gap=1e-4,time_limit=None):
     st,x,dual=model['lp'].solve(method,mip_gap=mip_gap,time_limit=time_limit)
     c=np.concatenate(model['lp'].c); model.update(status=st,x=x,dual=dual,obj=float(c@x) if len(x)==len(c) else np.nan)
+    rep=getattr(model['lp'],'report',None)
+    if rep is not None: model['report']=rep
     return model
 
 def ok(model):
