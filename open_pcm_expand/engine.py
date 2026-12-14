@@ -15,6 +15,125 @@ except ImportError:  # open-pcm 0.8 dropped CAL; keep the same non-leap referenc
     CAL=pd.date_range('2001-01-01',periods=8760,freq='h')
 
 GEN_TYPES=('thermal','solar','wind','bess','hydro')
+SUPPORTED_CURRENCIES=('USD','EUR')
+FUEL_PRICE_COLUMNS=('fuel','year','month','price_per_mmbtu','currency')
+CARBON_PRICE_COLUMNS=('year','month','price_per_tonne','currency')
+
+def _missing(v):
+    """True for blank CSV cells, None and NaN/NA (but not invalid text)."""
+    if v is None: return True
+    if isinstance(v,float) and v!=v: return True
+    if isinstance(v,str) and v.strip()=='': return True
+    try: return bool(pd.isna(v))
+    except (TypeError,ValueError): return False
+
+def _optional_text(v):
+    if _missing(v): return None
+    s=str(v).strip(); return s or None
+
+def _optional_raw(v):
+    return None if _missing(v) else v
+
+def _table_int(v, fname, row, field):
+    if _missing(v): raise ValueError(f'{fname} row {row}: missing or invalid {field} {v!r}')
+    try: f=float(v)
+    except (TypeError,ValueError): raise ValueError(f'{fname} row {row}: invalid {field} {v!r}') from None
+    if not np.isfinite(f) or f!=int(f): raise ValueError(f'{fname} row {row}: invalid {field} {v!r}')
+    return int(f)
+
+def _table_price(v, fname, row, field):
+    if _missing(v): raise ValueError(f'{fname} row {row}: missing or non-finite {field} {v!r}')
+    try: f=float(v)
+    except (TypeError,ValueError): raise ValueError(f'{fname} row {row}: invalid {field} {v!r}') from None
+    if not np.isfinite(f) or f<0:
+        raise ValueError(f'{fname} row {row}: {field} must be finite and nonnegative, got {v!r}')
+    return f
+
+def _parse_price_table(df, fname, columns, price_col, currency, key_cols):
+    """Validate a dated price table and return {(keys...,): price}. Units are fixed by the column names."""
+    missing=[c for c in columns if c not in df.columns]
+    if missing: raise ValueError(f'{fname}: missing required column(s) {missing}; expected {list(columns)}')
+    extra=[c for c in df.columns if c not in columns]
+    if extra: raise ValueError(f'{fname}: unknown column(s) {extra}; expected columns {list(columns)} (units are fixed by the schema)')
+    out={}
+    for i,r in enumerate(df.to_dict('records'),start=2):  # CSV line number (header is line 1)
+        c=r.get('currency')
+        if _missing(c) or not isinstance(c,str) or c!=currency:
+            raise ValueError(f'{fname} row {i}: currency {c!r} does not match case currency {currency!r}')
+        year=_table_int(r.get('year'),fname,i,'year')
+        if year<1: raise ValueError(f'{fname} row {i}: invalid year {r.get("year")!r}')
+        month=_table_int(r.get('month'),fname,i,'month')
+        if not 1<=month<=12: raise ValueError(f'{fname} row {i}: invalid month {r.get("month")!r}; expected 1..12')
+        price=_table_price(r.get(price_col),fname,i,price_col)
+        keys=[]
+        for k in key_cols:
+            if k=='year': keys.append(year)
+            elif k=='month': keys.append(month)
+            else:
+                v=_optional_text(r.get(k))
+                if v is None: raise ValueError(f'{fname} row {i}: invalid {k} key {r.get(k)!r}')
+                keys.append(v)
+        key=tuple(keys)
+        if key in out: raise ValueError(f'{fname}: duplicate key {key}')
+        out[key]=price
+    return out
+
+def _price_context(case):
+    """None when neither dated price file is supplied (legacy scalar fuel cost); otherwise parsed tables."""
+    fdf=getattr(case,'fuel_prices',None); cdf=getattr(case,'carbon_prices',None)
+    required=case.cfg.get('require_dated_prices',False)
+    if not isinstance(required,bool): raise ValueError('require_dated_prices must be true or false')
+    if required and (fdf is None or cdf is None):
+        raise ValueError('require_dated_prices needs both fuel_prices.csv and carbon_prices.csv; scalar fallback is disabled')
+    if fdf is None and cdf is None: return None
+    cur=case.cfg.get('currency','USD')
+    if not isinstance(cur,str) or cur not in SUPPORTED_CURRENCIES:
+        raise ValueError(f'unsupported currency {cur!r} in case.json; supported currencies are {list(SUPPORTED_CURRENCIES)}')
+    fuel=None if fdf is None else _parse_price_table(fdf,'fuel_prices.csv',FUEL_PRICE_COLUMNS,'price_per_mmbtu',cur,('fuel','year','month'))
+    carbon=None if cdf is None else _parse_price_table(cdf,'carbon_prices.csv',CARBON_PRICE_COLUMNS,'price_per_tonne',cur,('year','month'))
+    return dict(currency=cur,fuel=fuel,carbon=carbon,checked_fuel=set(),checked_carbon=set())
+
+def _require_fuel_year(ctx, fuel, year):
+    key=(fuel,year)
+    if key in ctx['checked_fuel']: return
+    months=[m for m in range(1,13) if (fuel,year,m) not in ctx['fuel']]
+    if months:
+        raise ValueError(f'fuel_prices.csv: missing months {months} for fuel {fuel!r} year {year}; '
+                         'all 12 months of the exact block year are required (no prior-year reuse or interpolation)')
+    ctx['checked_fuel'].add(key)
+
+def _require_carbon_year(ctx, year):
+    if year in ctx['checked_carbon']: return
+    months=[m for m in range(1,13) if (year,m) not in ctx['carbon']]
+    if months:
+        raise ValueError(f'carbon_prices.csv: missing months {months} for year {year}; '
+                         'all 12 months of the exact block year are required (no prior-year reuse or interpolation)')
+    ctx['checked_carbon'].add(year)
+
+def _thermal_cost_vector(u, year, mon, ctx):
+    """Money/MWh for a thermal unit in the exact block year and calendar months."""
+    name=u['name']; fuel=_optional_text(u.get('fuel'))
+    if fuel is None:
+        raise ValueError(f'thermal unit {name!r}: explicit fuel name is required when fuel/carbon price files are supplied')
+    co2=u.get('co2')
+    if co2 is None:
+        raise ValueError(f'thermal unit {name!r}: explicit finite nonnegative co2_t_per_mmbtu is required when fuel/carbon price files are supplied')
+    try: co2=float(co2)
+    except (TypeError,ValueError): raise ValueError(f'thermal unit {name!r}: invalid co2_t_per_mmbtu {u.get("co2")!r}') from None
+    if not np.isfinite(co2) or co2<0:
+        raise ValueError(f'thermal unit {name!r}: co2_t_per_mmbtu must be finite and nonnegative, got {u.get("co2")!r}')
+    hr=u['hr']
+    if ctx['fuel'] is not None:
+        _require_fuel_year(ctx,fuel,year)
+        fp=np.array([ctx['fuel'][(fuel,year,int(m))] for m in mon],float)
+    else:
+        fp=np.full(len(mon),u['fp'],float)
+    cost=hr*fp+u['vom']
+    if ctx['carbon'] is not None:
+        _require_carbon_year(ctx,year)
+        cp=np.array([ctx['carbon'][(year,int(m))] for m in mon],float)
+        cost=cost+hr*co2*cp
+    return cost
 
 def link_type(v):
     """Normalise the optional `link_type` of a branch or candidate line: `ac` (default) or `dc`/`hvdc`."""
@@ -97,6 +216,7 @@ def candidates(case):
             K.append(dict(kind='gen',name=r['name'],type=t,bus=int(r['node']),capex=float(r['capex_usd_kw'])*1e3,
                 fom=num(r.get('fom_usd_kw_yr'),0)*1e3,life=int(r['life']),mx=num(r.get('max_mw'),np.inf),
                 hr=num(r.get('heat_rate'),0),fp=num(r.get('fuel_usd_mmbtu'),0),vom=num(r.get('vom'),0),profile=r.get('profile'),
+                fuel=_optional_text(r.get('fuel')),co2=_optional_raw(r.get('co2_t_per_mmbtu')),
                 mf=num(r.get('min_frac'),0),st=num(r.get('start_usd_mw'),0),eh=num(r.get('energy_hours'),4.0),rte=num(r.get('rte'),np.nan),
                 first_year=int(num(r.get('first_year'),0)),rate=num(r.get('max_mw_per_year'),np.inf),
                 binary=bool(num(r.get('binary'),1 if t=='hydro' else 0)),site=site,
@@ -143,7 +263,7 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
     rfrac=float(c.get('reserve_up_frac_load',0.0)); dfrac=float(c.get('reserve_down_frac_load',0.0)); dur=float(c.get('reserve_duration_h',1.0))
     f0=float(c.get('bess_init_soc_frac',0.5)); SB=float(c.get('s_base_mva',1.0))
     nid=case.nodes.node.values.astype(int); ni={b:i for i,b in enumerate(nid)}; N=len(nid)
-    K=candidates(case); lp=LP(threads); fbv,fixed_names=fixed_lookup(fixed_builds); out=dict(blocks=[],K=K); NV={}; BV={}
+    K=candidates(case); pctx=_price_context(case); lp=LP(threads); fbv,fixed_names=fixed_lookup(fixed_builds); out=dict(blocks=[],K=K); NV={}; BV={}
     hyd=case.hydro.set_index('month') if getattr(case,'hydro',None) is not None else None
     SITES=sites_table(case); infl=case.inflows.set_index('month') if SITES is not None else None
     imports=getattr(case,'imports',None)
@@ -197,7 +317,8 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
             site=g.get('site'); site=None if site is None or site!=site or str(site).strip()=='' else str(site)
             units.append(dict(name=g['name'],bus=int(g['node']),type=t,cap=float(g['mw']),inv=[],hr=num(g.get('heat_rate'),0),
                 fp=num(g.get('fuel_usd_mmbtu'),0),vom=num(g.get('vom'),0),mf=num(g.get('min_frac'),0),st=num(g.get('start_usd_mw'),0),
-                profile=g.get('profile'),eh=num(g.get('energy_hours'),4.0),rte=np.nan,site=site,conv=num(g.get('mwh_per_hm3'),np.nan)))
+                profile=g.get('profile'),eh=num(g.get('energy_hours'),4.0),rte=np.nan,site=site,conv=num(g.get('mwh_per_hm3'),np.nan),
+                fuel=_optional_text(g.get('fuel')),co2=_optional_raw(g.get('co2_t_per_mmbtu'))))
         for k in K:
             if k['kind']!='gen': continue
             capf=fbv(k['name'],y); inv=capexpr(k['name'],y)
@@ -212,7 +333,8 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
                 for e in extra: lp.a(r,e)
                 for iv in inv: lp.a(r,iv,-coef)
             if t=='thermal':
-                g=lp.var((T,),(u['hr']*u['fp']+u['vom'])*w); ex=[]
+                cost=(u['hr']*u['fp']+u['vom'])*w if pctx is None else _thermal_cost_vector(u,y,mon,pctx)*w
+                g=lp.var((T,),cost); ex=[]
                 if rup is not None: ru=lp.var((T,),0.01*w); lp.a(rup,ru); ex.append(ru)
                 if uc:
                     on=lp.var((T,)); sv=lp.var((T,),u['st']*w); capcon(on); u['_on']=on

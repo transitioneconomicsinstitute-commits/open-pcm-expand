@@ -14,8 +14,9 @@ DEFAULT_SCENARIOS={'deterministic':[('central',1.0,1.0,1.0)]}
 class Case(_Base):
     """open-pcm case folder plus optional files: growth.csv (year, factor on peak), scenarios.csv (basis, name,
     load_factor, hydro_factor, prob), candidates_gen.csv, candidates_lines.csv, hydro.csv (month, monthly capacity
-    factor per hydro profile), hydro_sites.csv with inflows.csv (cascade water balance) and imports.csv."""
-    def __init__(s,path):
+    factor per hydro profile), hydro_sites.csv with inflows.csv (cascade water balance), imports.csv, and dated
+    fuel_prices.csv / carbon_prices.csv (explicit paths or case folder files). case.json `currency` defaults USD."""
+    def __init__(s,path,fuel_prices_path=None,carbon_prices_path=None):
         super().__init__(path,validate=False)
         from open_pcm.validate import check_case, CaseError
         allg=s.generators; s.generators=allg[~allg.type.isin(['hydro','bess','storage'])].reset_index(drop=True)
@@ -26,6 +27,17 @@ class Case(_Base):
         for attr,f in (('cand_gen','candidates_gen.csv'),('cand_lines','candidates_lines.csv'),('hydro','hydro.csv'),
                        ('hydro_sites','hydro_sites.csv'),('inflows','inflows.csv'),('imports','imports.csv')):
             if getattr(s,attr,None) is None: setattr(s,attr,opt(f))
+        s.currency=s.cfg.get('currency','USD')
+        for attr,f,key,arg in (('fuel_prices','fuel_prices.csv','fuel_prices_path',fuel_prices_path),
+                               ('carbon_prices','carbon_prices.csv','carbon_prices_path',carbon_prices_path)):
+            explicit=arg if arg is not None else s.cfg.get(key)
+            if explicit is None:
+                pp=os.path.join(path,f)
+            else:
+                if not isinstance(explicit,str) or explicit.strip()=='': raise ValueError(f'{key} must be a non-empty path')
+                pp=explicit if os.path.isabs(explicit) else os.path.join(path,explicit)
+            setattr(s,attr,pd.read_csv(pp) if os.path.exists(pp) else None)
+            if explicit is not None and getattr(s,attr) is None: raise FileNotFoundError(f'{attr} path not found: {pp}')
         if (s.hydro_sites is None)!=(s.inflows is None): raise ValueError('hydro_sites.csv and inflows.csv go together')
         g=os.path.join(path,'growth.csv'); sc=os.path.join(path,'scenarios.csv')
         s.growth=pd.read_csv(g).set_index('year').factor if os.path.exists(g) else None
