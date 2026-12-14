@@ -2,7 +2,11 @@
 chronological full-year PCM check, and the two-stage plan (long-horizon hydro choice, then nodal expansion
 with the hydro fixed, checked hour by hour)."""
 import os, time, pickle, numpy as np, pandas as pd
-from open_pcm.case import Case as _Base, CAL
+from open_pcm.case import Case as _Base
+try:
+    from open_pcm.case import CAL
+except ImportError:  # open-pcm 0.8 dropped CAL; keep the same non-leap reference calendar
+    CAL=pd.date_range('2001-01-01',periods=8760,freq='h')
 from . import engine as E
 
 DEFAULT_SCENARIOS={'deterministic':[('central',1.0,1.0,1.0)]}
@@ -191,7 +195,7 @@ def pcm(case, year, builds=None, chunk=168, overlap=24, scenario=('central',1.0,
     out={k:pd.concat([r[k] for r in res],ignore_index=True) for k in res[0]}
     out['gen']=out['gen'].groupby(['name','node','type'],as_index=False).MWh.sum()
     out['use']=out['use'].groupby('node',as_index=False).sum()
-    out['flows']=out['flows'].groupby(['name','frm','to','MVA','x_pu'],as_index=False).sum()
+    out['flows']=out['flows'].groupby(['name','frm','to','MVA','x_pu','link_type'],as_index=False,dropna=False).sum()
     out['state']=state; return out
 
 def stress_days(r, min_unserved_mw=1.0, congestion_hours=0):

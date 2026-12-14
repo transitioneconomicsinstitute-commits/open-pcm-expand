@@ -101,14 +101,16 @@ Same as OPEN-PCM, plus:
 | File | Columns |
 |---|---|
 | `candidates_gen.csv` | `name`, `node`, `type` (`thermal`, `solar`, `wind`, `bess`, `hydro`), `capex_usd_kw`, `life`, `max_mw`, optional `heat_rate`, `fuel_usd_mmbtu`, `vom`, `profile`, `min_frac`, `start_usd_mw`, `energy_hours`, `rte`, `first_year`, `fom_usd_kw_yr`, `max_mw_per_year`, `binary`, `site`, `mwh_per_hm3` |
-| `candidates_lines.csv` | `name`, `from`, `to`, `max_mw`, `x_pu`, `capex_usd_mw` (or `km` and `usd_per_km`), `life`, optional `first_year`, `binary` |
+| `candidates_lines.csv` | `name`, `from`, `to`, `max_mw`, `x_pu`, `capex_usd_mw` (or `km` and `usd_per_km`), `life`, optional `first_year`, `binary`, `link_type` |
 | `generators.csv` extra columns | `site`, `mwh_per_hm3` for hydro, `retire` (first year out of service) |
-| `branches.csv` extra column | `retire` |
+| `branches.csv` extra column | `retire`, `link_type` |
 | `hydro_sites.csv` (optional) | `site`, `inflow` (column in `inflows.csv`), `downstream`, `storage_hm3`, `min_frac`, `init_frac`, `reservoir` (candidate that creates the storage) |
 | `inflows.csv` (with `hydro_sites.csv`) | `month`, then one column of monthly inflow (hm3) per inflow series |
 | `imports.csv` (optional) | `name`, `node`, `max_mw`, `price_usd_mwh`, optional `annual_gwh`, `first_year`, `export_max_mw`, `export_price_usd_mwh` |
 | `growth.csv` (optional) | `year`, `factor` |
 | `scenarios.csv` (optional) | `basis`, `name`, `load_factor`, `hydro_factor`, `prob` (probabilities sum to 1 per basis) |
+
+`link_type` on `branches.csv` and `candidates_lines.csv` is optional and case-insensitive: `ac` (the default when the column is absent or blank) or `dc` / `hvdc`. AC lines keep the DC power-flow angle equation. DC lines are controllable bidirectional links bounded by their capacity; they have no angle equation and do not join AC electrical islands for the reference angle, so an area connected only by DC stays a separate AC island. `x_pu` is ignored for DC links and is reported as NaN in flows results. Existing DC branches still need a positive `x_pu` because the core OPEN-PCM case validator requires one; treat it as a placeholder. DC candidate lines may leave `x_pu` blank. Losses are unchanged: `loss_pct` for existing branches and `line_loss_frac` from `case.json` for candidate lines.
 
 `case.json` options: `reserve_up_frac_load`, `reserve_down_frac_load`, `reserve_duration_h`, `bess_init_soc_frac`, `storage_rte`, `reserve_shortfall_usd_mwh`, `s_base_mva` (default 1, meaning `x_pu` is read directly in MW-per-radian terms).
 
