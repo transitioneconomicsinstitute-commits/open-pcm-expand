@@ -301,6 +301,16 @@ class LP(_LP):
     """open-pcm LP with a HiGHS/Gurobi thread count (default: all cores), optional solver and integer columns."""
     def __init__(s,threads=None,solver=None):
         super().__init__(); s.threads=threads or default_threads(); s.integ=[]; s.solver=solver_name(solver)
+        s._variable_blocks={}; s.compact_bound_rows=0; s.elided_uc_units=0
+    def var(s,shape,cost=0.,lb=0.,ub=np.inf,integer=False):
+        block=len(s.ub); v=super().var(shape,cost,lb,ub,integer=integer)
+        if v.size:s._variable_blocks[int(v.flat[0])]=(block,v.size)
+        return v
+    def tighten_upper(s,var,upper):
+        v=np.asarray(var); info=s._variable_blocks.get(int(v.flat[0])) if v.size else None
+        if info is None or info[1]!=v.size or not np.array_equal(v.ravel(),np.arange(v.flat[0],v.flat[0]+v.size)):raise ValueError('Upper bound requires a complete variable block')
+        block=info[0]; s.ub[block]=np.minimum(s.ub[block],np.broadcast_to(np.asarray(upper,float),v.shape).ravel())
+        s.compact_bound_rows+=v.size
     def ivar(s,shape,cost=0.,lb=0.,ub=1.):
         v=s.var(shape,cost,lb,ub); s.integ.append(np.asarray(v).ravel()); return v
     def solve(s,method='ipm',mip_gap=1e-4,time_limit=None):
@@ -417,8 +427,14 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
     f0=float(c.get('bess_init_soc_frac',0.5))
     if not np.isfinite(f0) or not 0<=f0<=1: raise ValueError('bess_init_soc_frac must lie in [0,1]')
     SB=float(c.get('s_base_mva',1.0))
+    compact_flag=os.environ.get('OPEN_PCM_COMPACT_DISPATCH','0')
+    if compact_flag not in ('0','1'): raise ValueError('OPEN_PCM_COMPACT_DISPATCH must be 0 or 1')
+    compact=compact_flag=='1'
+    try: angle_scale=float(os.environ.get('OPEN_PCM_ANGLE_SCALE','1'))
+    except ValueError: raise ValueError('OPEN_PCM_ANGLE_SCALE must be finite and positive') from None
+    if not np.isfinite(angle_scale) or angle_scale<=0: raise ValueError('OPEN_PCM_ANGLE_SCALE must be finite and positive')
     nid=case.nodes.node.values.astype(int); ni={b:i for i,b in enumerate(nid)}; N=len(nid)
-    K=candidates(case); pctx=_price_context(case); lp=LP(threads); fbv,fixed_names=fixed_lookup(fixed_builds); out=dict(blocks=[],K=K); NV={}; BV={}
+    K=candidates(case); pctx=_price_context(case); lp=LP(threads); fbv,fixed_names=fixed_lookup(fixed_builds); out=dict(blocks=[],K=K,angle_scale=angle_scale); NV={}; BV={}
     storage_rows=_storage_units(case,set(ni)); _validate_asset_names(case,K,storage_rows)
     hyd=case.hydro.set_index('month') if getattr(case,'hydro',None) is not None else None
     SITES=sites_table(case); infl=case.inflows.set_index('month') if SITES is not None else None
@@ -495,6 +511,8 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
             b=ni[u['bus']]; cap=u['cap']; inv=u['inv']; t=u['type']; u['key']=f"{u['name']}|{u['bus']}"
             def capcon(var,coef=None,extra=()):
                 coef=np.ones(T) if coef is None else coef
+                if compact and not inv and not extra:
+                    lp.tighten_upper(var,coef*cap); return
                 r=lp.rows((T,),-np.inf,coef*cap); lp.a(r,var)
                 for e in extra: lp.a(r,e)
                 for iv in inv: lp.a(r,iv,-coef)
@@ -502,7 +520,8 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
                 cost=(u['hr']*u['fp']+u['vom'])*w if pctx is None else _thermal_cost_vector(u,y,mon,pctx)*w
                 g=lp.var((T,),cost); ex=[]
                 if rup is not None: ru=lp.var((T,),0.01*w); lp.a(rup,ru); ex.append(ru)
-                if uc:
+                # With zero minimum output/start cost, g+reserve<=capacity is the exact projection.
+                if uc and not (compact and u['mf']==0 and u['st']==0):
                     on=lp.var((T,)); sv=lp.var((T,),u['st']*w); capcon(on); u['_on']=on
                     r=lp.rows((T,),-np.inf,0); lp.a(r,g); lp.a(r,on,-1)
                     for e in ex: lp.a(r,e)
@@ -510,7 +529,10 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
                     if len(prev): r=lp.rows((len(prev),),0,np.inf); lp.a(r,sv[prev]); lp.a(r,on[prev],-1); lp.a(r,on[pm],1)
                     if chrono:
                         o0=st.get('on',{}).get(u['key'],0.0); r=lp.rows((1,),-o0,np.inf); lp.a(r,sv[firsts]); lp.a(r,on[firsts],-1)
-                else: capcon(g,extra=ex)
+                else:
+                    capcon(g,extra=ex)
+                    if uc:
+                        u['_on_elided']=True; lp.elided_uc_units+=1
                 if rdn is not None:
                     rd=lp.var((T,),0.01*w); lp.a(rdn,rd); r=lp.rows((T,),0,np.inf); lp.a(r,g); lp.a(r,rd,-1)
             elif t in ('solar','wind'):
@@ -632,7 +654,7 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
         for (a_,b_,mva,loss,x,nm,lt) in lines:
             ia,ib=ni[a_],ni[b_]; fp=lp.var((T,),fc*w,0,mva); fm=lp.var((T,),fc*w,0,mva)
             if lt=='ac':
-                r=lp.rows((T,),0,0); lp.a(r,fp); lp.a(r,fm,-1); lp.a(r,th[ia],-SB/x); lp.a(r,th[ib],SB/x)
+                r=lp.rows((T,),0,0); lp.a(r,fp); lp.a(r,fm,-1); lp.a(r,th[ia],-SB/(x*angle_scale)); lp.a(r,th[ib],SB/(x*angle_scale))
             lp.a(bal[ia],fp,-1); lp.a(bal[ia],fm,1-loss); lp.a(bal[ib],fp,1-loss); lp.a(bal[ib],fm,-1)
             LV.append((a_,b_,mva,nm,fp,fm,x,lt))
         ac=[l for l in lines if l[6]=='ac']  # HVDC links do not join AC electrical islands
@@ -654,6 +676,7 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
         use=lp.var((N,T),c['voll_usd_mwh']*w[None,:],0,L); lp.a(bal,use)
         spill=lp.var((N,T)); lp.a(bal,spill,-1)
         out['blocks'].append(dict(B=B,bal=bal,units=gout,imports=IMP,lines=LV,cl=CL,use=use,spill=spill,L=L,w=w,wph=wph,nid=nid,water=HW,mon=mon))
+    out['compact_stats']=dict(bound_rows_removed=lp.compact_bound_rows,trivial_uc_units_removed=lp.elided_uc_units)
     out['NV']=NV; out['BV']=BV; out['lp']=lp; return out
 
 def solve(model,method='ipm',mip_gap=1e-4,time_limit=None):
@@ -674,6 +697,7 @@ def carry_state(model,keep,prev=None,bi=0):
     for u,g in b['units']:
         if '_soc' in u: stt['soc'][u['key']]=float(x[u['_soc'][keep-1]])
         if '_on' in u: stt['on'][u['key']]=float(x[u['_on'][keep-1]])
+        if u.get('_on_elided'): stt['on'][u['key']]=float(u['cap']+sum(x[v] for v in u['inv']))
         if '_months' in u and u['key'] in stt['hydro_left']:
             used=x[g[:keep]]; mon=u['_months'][:keep]
             for m_ in np.unique(mon):

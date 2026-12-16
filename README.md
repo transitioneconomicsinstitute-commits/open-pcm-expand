@@ -162,3 +162,16 @@ Set `require_dated_prices: true` in `case.json` for a reference case that requir
 python -m pytest -q            # all tests, about 30 s
 python -m pytest -q -m 'not slow'
 ```
+
+
+### Optional dispatch performance controls
+
+`OPEN_PCM_COMPACT_DISPATCH=1` preserves the projected dispatch problem while removing avoidable LP structure. Fixed-capacity rows without reserve or investment coupling become equivalent variable bounds. Thermal commitment auxiliaries are eliminated only when both minimum output and startup cost are exactly zero; a feasible full-capacity commitment witness is carried into the next chunk. Nonzero minimum output or startup costs retain the original commitment formulation. Existing/candidate storage and reserve coupling remain unchanged. The default is `0`. Model metadata `compact_stats` reports the removed row/unit counts.
+
+`OPEN_PCM_ANGLE_SCALE=1000` expresses the internal AC voltage-angle variables in scaled units; AC coefficients change inversely. Flow limits, balances, prices and costs are unchanged. The default is `1`; the scale must be finite and positive.
+
+Gurobi tuning is opt-in: `OPEN_PCM_GUROBI_CROSSOVER` (-1 through4, default1), `OPEN_PCM_GUROBI_NUMERIC_FOCUS` (0 through3), `OPEN_PCM_GUROBI_SCALE_FLAG` (-1 through3), and `OPEN_PCM_GUROBI_BAR_HOMOGENEOUS` (-1 through1). Unset numeric controls retain Gurobi defaults. `OPEN_PCM_GUROBI_METHOD=auto|ipm|dual|primal` selects the continuous solve method.
+
+`OPEN_PCM_GUROBI_BASIS_DIR=/path/to/cache` enables atomic numeric-only simplex-basis caching for structurally identical continuous LPs. The fingerprint includes matrix values/structure and finite-bound masks, so different RHS, costs and bound values can reuse a basis. Cached arrays are loaded with pickle disabled and validated before use. A cache hit uses dual simplex with presolved warm-start support. MIP root solves do not reuse continuous bases.
+
+`OPEN_PCM_GUROBI_QUALITY_TOL=0.00001` rejects missing, non-finite or excessive constraint, bound and dual violations. Reports also include complementarity, iteration counts, runtime and basis hit/save flags. This gate does not convert a time-limited LP into a valid price forecast. Benchmark the actual case before selecting numeric settings; disabling crossover alone is not a validated speed fix.
