@@ -9,6 +9,8 @@ turn the problem into a MILP."""
 import os, numpy as np, pandas as pd, scipy.sparse as sp, scipy.sparse.csgraph
 from open_pcm.lp import LP as _LP
 from open_pcm.case import crf, num
+from open_pcm.n1_sens import ptdf, bridges, lodf
+from open_pcm.n1_lp import add_pair_rows
 try:
     from open_pcm.case import CAL
 except ImportError:  # open-pcm 0.8 dropped CAL; keep the same non-leap reference calendar
@@ -407,7 +409,7 @@ def sites_table(case):
             res=None if res is None or res!=res or str(res).strip()=='' else str(res))
     return out
 
-def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
+def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None, n1=None):
     """blocks: list of dict(year, hours, w, seg, lf=1, hf=1, wphys, state=None, keep=None, hydro_budget=None).
     invest: dict(years=[...], tail=0, exclude=()) co-optimises builds; one year = one annuity, several = discounted
     annuities from commissioning to the last year plus `tail` extra years (perfect foresight). Candidates whose type
@@ -635,6 +637,22 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
                 r=lp.rows((T,),0,0); lp.a(r,fp); lp.a(r,fm,-1); lp.a(r,th[ia],-SB/x); lp.a(r,th[ib],SB/x)
             lp.a(bal[ia],fp,-1); lp.a(bal[ia],fm,1-loss); lp.a(bal[ib],fp,1-loss); lp.a(bal[ib],fm,-1)
             LV.append((a_,b_,mva,nm,fp,fm,x,lt))
+        n1_ac=n1_flows=None
+        if n1 is not None:
+            n1_ac=[(nm,a_,b_,x) for (a_,b_,mva,loss,x,nm,lt) in lines if lt=='ac']
+            n1_flows={l[3]:('lv',l[4],l[5]) for l in LV}
+            if n1.get('pairs'):
+                try: P,bidx,nidx=ptdf(list(nid),n1_ac,int(nid[0]))
+                except ValueError as ex: print(f'warning: N-1 skipped for year {y}: {ex}')
+                else:
+                    br=bridges(list(nid),n1_ac)
+                    ctg=sorted({k for _m,k in n1['pairs'] if k in bidx and k not in br})
+                    if ctg:
+                        Lmat=lodf(P,bidx,n1_ac,ctg,nidx); cidx={k:j for j,k in enumerate(ctg)}
+                        plist=[(m,k,float(Lmat[bidx[m],cidx[k]])) for (m,k) in sorted(n1['pairs'])
+                               if m in bidx and k in cidx and m!=k]
+                        lims={l[3]:l[2] for l in LV}
+                        if plist: add_pair_rows(lp,n1_flows,plist,lims,lims,T,float(n1.get('emerg',1.0)))
         ac=[l for l in lines if l[6]=='ac']  # HVDC links do not join AC electrical islands
         A=sp.coo_matrix((np.ones(len(ac)),([ni[l[0]] for l in ac],[ni[l[1]] for l in ac])),shape=(N,N))
         _,lab=sp.csgraph.connected_components(A,directed=False)
@@ -653,7 +671,8 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None):
                 lp.a(bal[ia],fp,-1); lp.a(bal[ia],fm,1-loss); lp.a(bal[ib],fp,1-loss); lp.a(bal[ib],fm,-1); CL.append((k['name'],fp,fm))
         use=lp.var((N,T),c['voll_usd_mwh']*w[None,:],0,L); lp.a(bal,use)
         spill=lp.var((N,T)); lp.a(bal,spill,-1)
-        out['blocks'].append(dict(B=B,bal=bal,units=gout,imports=IMP,lines=LV,cl=CL,use=use,spill=spill,L=L,w=w,wph=wph,nid=nid,water=HW,mon=mon))
+        out['blocks'].append(dict(B=B,bal=bal,units=gout,imports=IMP,lines=LV,cl=CL,use=use,spill=spill,L=L,w=w,wph=wph,nid=nid,water=HW,mon=mon,
+                                  n1_ac=n1_ac,n1_flows=n1_flows))
     out['NV']=NV; out['BV']=BV; out['lp']=lp; return out
 
 def solve(model,method='ipm',mip_gap=1e-4,time_limit=None):

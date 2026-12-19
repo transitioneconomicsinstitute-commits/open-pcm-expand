@@ -7,6 +7,9 @@ try:
     from open_pcm.case import CAL
 except ImportError:  # open-pcm 0.8 dropped CAL; keep the same non-leap reference calendar
     CAL=pd.date_range('2001-01-01',periods=8760,freq='h')
+from open_pcm.n1_sens import ptdf, bridges, lodf
+from open_pcm.n1_lp import branch_flows
+from open_pcm.run import _n1_violations
 from . import engine as E
 
 DEFAULT_SCENARIOS={'deterministic':[('central',1.0,1.0,1.0)]}
@@ -103,11 +106,70 @@ def _solve(model,what,mip_gap,time_limit):
     if not E.ok(m): raise RuntimeError(f'{what}: {m["status"]}')
     return m
 
+def _n1_cfg(case):
+    cfg=case.cfg.get('n1')
+    if not cfg or cfg.get('mode','off')=='off': return None
+    if cfg.get('mode')!='preventive': raise ValueError('open-pcm-expand supports n1 mode preventive')
+    return dict(contingencies=cfg.get('contingencies','auto'),monitored=cfg.get('monitored','all'),
+                emerg=float(cfg.get('emergency_rating',1.0)),max_rounds=int(cfg.get('max_rounds',6)),
+                tol=float(cfg.get('tol_mw',1.0)))
+
+def _check_n1(m,cfg,lean):
+    """Violating (monitored, outage) pairs and worst violation (MW) over all blocks."""
+    x=m['x']; viol=set(); maxv=0.0; ccfg=cfg['contingencies']
+    for bi,b in enumerate(m['blocks']):
+        T=len(b['w']); ac=b['n1_ac']; nid=list(b['nid']); fl=branch_flows(x,b['n1_flows'],T)
+        try: P,bidx,nidx=ptdf(nid,ac,int(nid[0]))
+        except ValueError as ex: print(f'warning: N-1 check skipped for block {bi}: {ex}'); continue
+        br=bridges(nid,ac); lims={l[3]:l[2] for l in b['lines']}
+        if isinstance(ccfg,str):
+            if ccfg in ('full','all'):
+                ctg=[nm for nm,_,_,_ in ac if nm not in br and nm in bidx]
+            elif ccfg in ('lean','auto'):
+                if lean[bi] is None:
+                    sel=[]
+                    for bus in nid:
+                        best=None; bestv=-1.0
+                        for nm,a_,b_,_x in ac:
+                            if nm in br or bus not in (a_,b_) or nm not in bidx: continue
+                            v=float(np.max(np.abs(fl[nm])))/lims[nm]
+                            if v>bestv: bestv=v; best=nm
+                        if best is not None and best not in sel: sel.append(best)
+                    lean[bi]=sel
+                ctg=[k for k in lean[bi] if k in bidx and k not in br]
+            else: raise ValueError(f'unsupported n1 contingencies {ccfg!r}')
+        else: ctg=[k for k in ccfg if k in bidx and k not in br]
+        mc=cfg['monitored']; mon=list(bidx) if mc=='all' else [k for k in mc if k in bidx]
+        if not mon or not ctg: continue
+        L=lodf(P,bidx,ac,ctg,nidx); cidx={k:j for j,k in enumerate(ctg)}
+        v,mx=_n1_violations(fl,mon,ctg,L,bidx,cidx,lims,cfg['emerg'],cfg['tol'])
+        viol.update(v); maxv=max(maxv,mx)
+    return viol, maxv
+
+def _solve_n1(case,make,what,mip_gap,time_limit,log,init=()):
+    cfg=_n1_cfg(case)
+    if cfg is None: return _solve(make(None),what,mip_gap,time_limit)
+    emerg=cfg['emerg']; pairs=set(tuple(p) for p in init)
+    m=_solve(make(dict(pairs=set(pairs),emerg=emerg)),what,mip_gap,time_limit)
+    lean=[None]*len(m['blocks']); rows=[]
+    for rnd in range(1,cfg['max_rounds']+1):
+        viol,maxv=_check_n1(m,cfg,lean)
+        log(f'n1 round {rnd} pairs {len(pairs)} violations {len(viol)} maxviol {maxv:.3f} MW')
+        rows.append(dict(round=rnd,pairs=len(pairs),violations=len(viol),max_violation_MW=maxv))
+        if not viol: break
+        pairs|=viol
+        if rnd==cfg['max_rounds']:
+            log(f'n1 warning: {len(viol)} violations remain after {rnd} rounds'); break
+        m=_solve(make(dict(pairs=set(pairs),emerg=emerg)),what,mip_gap,time_limit)
+    m['n1_log']=rows; m['n1_pairs']=sorted(pairs)
+    return m
+
 def expand_year(case, year, basis='deterministic', fixed_builds=None, log=print, threads=None, days=None, exclude=(), mip_gap=1e-4, time_limit=None):
     """One year on representative days with a one-year annuity. Returns builds (year,name,kind,type,MW)."""
     H,seg,wd=rep_days(case,year,**(days or {}))
     blocks=[dict(year=year,hours=H,w=wd*p,wphys=wd,seg=seg,lf=lf,hf=hf,tag=nm) for nm,lf,hf,p in case.scenarios[basis]]
-    m=_solve(E.build(case,blocks,invest=dict(years=[year],exclude=exclude),fixed_builds=fixed_builds,threads=threads),f'expansion {year}',mip_gap,time_limit)
+    m=_solve_n1(case,lambda n1: E.build(case,blocks,invest=dict(years=[year],exclude=exclude),fixed_builds=fixed_builds,threads=threads,n1=n1),
+                f'expansion {year}',mip_gap,time_limit,log)
     log(f'expansion {year} {m["status"]}')
     return pd.DataFrame(_rows(m,basis),columns=['basis','year','name','kind','type','MW']).drop(columns='basis')
 
@@ -127,8 +189,8 @@ def expand(case, years, basis='deterministic', log=print, threads=None, fixed_bu
         df=sum(1/(1+D)**(t-BY) for t in range(y0,y1+1))
         for nm,lf,hf,p in case.scenarios[basis]:
             blocks.append(dict(year=y,hours=H,w=wd*p*df,wphys=wd,seg=seg,lf=lf,hf=hf,tag=nm,df=df,p=p))
-    t=time.time(); m=_solve(E.build(case,blocks,invest=dict(years=list(years),tail=tail,exclude=exclude),fixed_builds=fixed_builds,threads=threads),
-                            f'expansion {basis}',mip_gap,time_limit)
+    t=time.time(); m=_solve_n1(case,lambda n1: E.build(case,blocks,invest=dict(years=list(years),tail=tail,exclude=exclude),fixed_builds=fixed_builds,threads=threads,n1=n1),
+                              f'expansion {basis}',mip_gap,time_limit,log)
     log(f'{basis} perfect foresight {m["status"]} {time.time()-t:.1f}s')
     b=pd.DataFrame(_rows(m,basis),columns=['basis','year','name','kind','type','MW'])
     return (b,m) if return_model else b
@@ -191,15 +253,17 @@ def pcm(case, year, builds=None, chunk=168, overlap=24, scenario=('central',1.0,
     if plan is not None and 'hydro_left' not in state:
         state=dict(state,hydro_left={k:dict(zip(d.month.astype(int),d.MWh)) for k,d in plan.groupby('unit')})
     if ckpt: os.makedirs(ckpt,exist_ok=True)
+    npairs=set()
     for s in range(span[0],span[1],chunk):
         cf=ckpt and os.path.join(ckpt,f'{year}_{s:04d}.pkl')
         if cf and os.path.exists(cf):
             ck=pickle.load(open(cf,'rb')); res.append(ck['res']); state=ck['state']; continue
         keep=min(chunk,span[1]-s); H=np.arange(s,min(8760,s+keep+overlap))
         hb=_budget(state['hydro_left'],H) if 'hydro_left' in state else None
-        m=E.solve(E.build(case,[dict(year=year,hours=H,w=np.ones(len(H)),seg=[(0,len(H))],lf=lf,hf=hf,tag=nm,state=state,keep=keep,hydro_budget=hb)],
-                          fixed_builds=builds,uc=uc,threads=threads))
-        if m['status']!='Optimal': raise RuntimeError(f'pcm {year} chunk {s}: {m["status"]}')
+        blocks=[dict(year=year,hours=H,w=np.ones(len(H)),seg=[(0,len(H))],lf=lf,hf=hf,tag=nm,state=state,keep=keep,hydro_budget=hb)]
+        m=_solve_n1(case,lambda n1: E.build(case,blocks,fixed_builds=builds,uc=uc,threads=threads,n1=n1),
+                    f'pcm {year} chunk {s}',1e-4,None,log,init=npairs)
+        if m.get('n1_pairs'): npairs=set(m['n1_pairs'])
         r=E.extract(m,keep,s); state=E.carry_state(m,keep,state); res.append(r)
         if cf: pickle.dump(dict(res=r,state=state),open(cf,'wb'))
         log(f'chunk {year} {s} {m["status"]}')

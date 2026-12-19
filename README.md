@@ -35,6 +35,17 @@ From v0.2.0:
 - **Demand growth:** `growth.csv` (`year, factor`) scales nodal peaks. Without it, the `demand_growth` setting from open-pcm applies.
 - **Threads:** HiGHS uses every core available to the process. Override this with `OPEN_PCM_THREADS` or `--threads`.
 
+## N-1 security
+
+`case.json` may include an optional `n1` block:
+
+```json
+"n1": {"mode": "preventive", "contingencies": "lean", "monitored": "all",
+       "emergency_rating": 1.0, "max_rounds": 6, "tol_mw": 1.0}
+```
+
+Only preventive N-1 is supported here; any mode other than `preventive` or `off` raises `ValueError`. With no `n1` block, or `"mode": "off"`, nothing changes. A DC power-flow check and iterative cut loop enforce post-outage flows within `emergency_rating` times the MVA limit, which defaults to 1.0, on every monitored branch for each contingency. `contingencies` is `lean` (also `auto`) for the most-loaded non-radial AC branch at each bus, `full` (also `all`) for every non-radial AC branch, or a list of branch names. `monitored` is `all` AC branches or a list. The check applies in `expand_year()`, `expand()` and every chunk of `pcm()`. During expansion, unbuilt candidate lines remain controllable transport links; once built they are AC lines and are included in the N-1 check on the new topology in `pcm()`. Planned lines to fix before the study go in `branches.csv` with a `cod` year, or in `fixed_builds`.
+
 ## Optional Gurobi backend
 
 HiGHS remains the default. Select Gurobi with the environment variable `OPEN_PCM_SOLVER=gurobi` or the LP constructor option `engine.LP(solver='gurobi')` (`highs` or `gurobi`; anything else raises `ValueError`). Gurobi must be installed and licensed; if it is missing or unlicensed the solve raises instead of falling back to HiGHS. The backend uses the same sparse LP columns, bounds, row bounds and binary candidates as HiGHS, translates equality, lower-only, upper-only and ranged rows, and returns row duals in original row order and sign.
@@ -50,7 +61,7 @@ RUN_GUROBI_TESTS=1 python -m pytest -q tests/test_gurobi.py
 ## Not in it (yet)
 
 - No integer unit commitment, and no minimum up/down times (UC is linear relaxed, and only in the PCM check).
-- No N-1 or other security constraints, and no planning reserve margin or reliability (LOLE) constraint.
+- No corrective N-1 actions, and no planning reserve margin or reliability (LOLE) constraint.
 - No lead times. `first_year` on a candidate only sets the earliest year it can be built.
 - Batteries have a fixed duration (`energy_hours`, default 4). Power and energy are not sized separately.
 - Candidate lines are transport links while they are being chosen. Their DC flow is only enforced once built.
