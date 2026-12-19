@@ -409,6 +409,18 @@ def sites_table(case):
             res=None if res is None or res!=res or str(res).strip()=='' else str(res))
     return out
 
+def _imp_price(case,r_,kind,y,H):
+    """Hourly $/MWh for an import (kind 'price') or export (kind 'export_price') row. A '<kind>_profile' column names a
+    profiles.csv column; '<column>_<year>' is used for that year when present. Otherwise the flat '<kind>_usd_mwh'."""
+    col=r_.get(kind+'_profile')
+    if isinstance(col,str) and col.strip():
+        col=col.strip(); cy=f'{col}_{y}'
+        if cy in case.profiles.columns: col=cy
+        if col not in case.profiles.columns: raise ValueError(f"imports.csv {r_['name']}: {kind}_profile column {col!r} not in profiles.csv")
+        return np.asarray(case.profiles[col].values,float)[H]
+    v=r_.get(kind+'_usd_mwh'); v=0.0 if v is None or (isinstance(v,float) and v!=v) else float(v)
+    return np.full(len(H),v)
+
 def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None, n1=None):
     """blocks: list of dict(year, hours, w, seg, lf=1, hf=1, wphys, state=None, keep=None, hydro_budget=None).
     invest: dict(years=[...], tail=0, exclude=()) co-optimises builds; one year = one annuity, several = discounted
@@ -606,7 +618,7 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None, 
             for r_ in imports.to_dict('records'):
                 if num(r_.get('first_year'),0)>y: continue
                 b=ni[int(r_['node'])]; mx=float(r_['max_mw'])
-                gi=lp.var((T,),float(r_['price_usd_mwh'])*w,0,mx); lp.a(bal[b],gi)
+                gi=lp.var((T,),_imp_price(case,r_,'price',y,H)*w,0,mx); lp.a(bal[b],gi)
                 cap_gwh=num(r_.get('annual_gwh'),np.nan)
                 if cap_gwh==cap_gwh:
                     lim=cap_gwh*1e3*(wph.sum()/8760. if not chrono else T/8760.)
@@ -614,7 +626,7 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None, 
                 u=dict(name=r_['name'],bus=int(r_['node']),type='import',key=f"{r_['name']}|{int(r_['node'])}"); gout.append((u,gi)); IMP.append((u,gi))
                 emx=num(r_.get('export_max_mw'),0)
                 if emx>0:
-                    ge=lp.var((T,),-num(r_.get('export_price_usd_mwh'),0)*w,0,emx); lp.a(bal[b],ge,-1)
+                    ge=lp.var((T,),-_imp_price(case,r_,'export_price',y,H)*w,0,emx); lp.a(bal[b],ge,-1)
                     u=dict(name=r_['name']+'_export',bus=int(r_['node']),type='export',key=f"{r_['name']}_export|{int(r_['node'])}"); IMP.append((u,ge))
         # network: existing branches and built candidate lines. AC lines get the DC power-flow angle equation;
         # HVDC lines are controllable bidirectional transport links (no angle equation, losses in the nodal balance).
@@ -670,8 +682,15 @@ def build(case, blocks, invest=None, fixed_builds=None, uc=False, threads=None, 
                     for iv in inv: lp.a(r,iv,-1)
                 lp.a(bal[ia],fp,-1); lp.a(bal[ia],fm,1-loss); lp.a(bal[ib],fp,1-loss); lp.a(bal[ib],fm,-1); CL.append((k['name'],fp,fm))
         use=lp.var((N,T),c['voll_usd_mwh']*w[None,:],0,L); lp.a(bal,use)
+        shed=None; shed_p=c.get('shed_usd_mwh')
+        if shed_p is not None:  # economic load shedding, as in open-pcm core: up to shed_frac of each bus-hour load at sp
+            shed_p=float(shed_p); shed_f=float(c.get('shed_frac',0.25))
+            if not 0<shed_p<float(c['voll_usd_mwh']): raise ValueError('shed_usd_mwh must be positive and below voll_usd_mwh')
+            if not 0<shed_f<=1: raise ValueError('shed_frac must be in (0, 1]')
+            shed=lp.var((N,T),shed_p*w[None,:],0,shed_f*L); lp.a(bal,shed)
+            r=lp.rows((N,T),-np.inf,L); lp.a(r,use); lp.a(r,shed)
         spill=lp.var((N,T)); lp.a(bal,spill,-1)
-        out['blocks'].append(dict(B=B,bal=bal,units=gout,imports=IMP,lines=LV,cl=CL,use=use,spill=spill,L=L,w=w,wph=wph,nid=nid,water=HW,mon=mon,
+        out['blocks'].append(dict(B=B,bal=bal,units=gout,imports=IMP,lines=LV,cl=CL,use=use,shed=shed,spill=spill,L=L,w=w,wph=wph,nid=nid,water=HW,mon=mon,
                                   n1_ac=n1_ac,n1_flows=n1_flows))
     out['NV']=NV; out['BV']=BV; out['lp']=lp; return out
 
@@ -704,8 +723,9 @@ def extract(m,keep,off):
     b=m['blocks'][0]; x=m['x']; du=m['dual']; T=slice(0,keep); nid=list(b['nid']); w=b['w'][T]
     price=pd.DataFrame((du[b['bal'][:,T]]/w[None,:]).T,columns=nid); price.insert(0,'hour',np.arange(off,off+keep))
     gen=pd.DataFrame([dict(name=u['name'],node=u['bus'],type=u['type'],MWh=float(x[g[T]].sum())) for u,g in b['units']])
-    use=pd.DataFrame(dict(node=nid,unserved_MWh=x[b['use'][:,T]].sum(1),load_MWh=b['L'][:,T].sum(1),spill_MWh=x[b['spill'][:,T]].sum(1)))
-    uh=pd.DataFrame(dict(hour=np.arange(off,off+keep),unserved_MW=x[b['use'][:,T]].sum(0)))
+    sh=x[b['shed'][:,T]] if b.get('shed') is not None else np.zeros((len(nid),keep))
+    use=pd.DataFrame(dict(node=nid,unserved_MWh=x[b['use'][:,T]].sum(1)+sh.sum(1),shed_MWh=sh.sum(1),load_MWh=b['L'][:,T].sum(1),spill_MWh=x[b['spill'][:,T]].sum(1)))
+    uh=pd.DataFrame(dict(hour=np.arange(off,off+keep),unserved_MW=x[b['use'][:,T]].sum(0)+sh.sum(0),shed_MW=sh.sum(0)))
     fl=pd.DataFrame([dict(name=l[3],frm=l[0],to=l[1],MVA=l[2],x_pu=l[6],link_type=l[7],fwd_MWh=float(x[l[4][T]].sum()),rev_MWh=float(x[l[5][T]].sum()),
         cong_hrs=int(((x[l[4][T]]>=l[2]*0.999)|(x[l[5][T]]>=l[2]*0.999)).sum())) for l in b['lines']])
     ch=pd.DataFrame([dict(hour=off+t,name=l[3]) for l in b['lines'] for t in range(keep)
