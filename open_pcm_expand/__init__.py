@@ -3,4 +3,4 @@ two-stage plan (long-horizon hydro choice, then nodal expansion) and a chronolog
 from .expand import (Case, rep_days, expand_year, expand, expand_rolling, rolling_years, pcm, cum_builds, dated_builds,
                      hydro_plan, stress_days, cost_breakdown, compare_stages, two_stage, write_two_stage)
 from .engine import build, solve, carry_state, extract, default_threads
-__version__='0.3.0'
+__version__='0.4.0'
