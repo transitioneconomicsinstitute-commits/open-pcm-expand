@@ -23,7 +23,16 @@ class Case(_Base):
         super().__init__(path,validate=False)
         from open_pcm.validate import check_case, CaseError
         allg=s.generators; s.generators=allg[~allg.type.isin(['hydro','bess','storage'])].reset_index(drop=True)
-        problems=check_case(s); s.generators=allg  # core checks; hydro and battery rows are checked by the engine
+        # hourly import/export price columns ($/MWh, optionally per year as <col>_<year>) are not capacity factors
+        ip=os.path.join(path,'imports.csv'); pc=[]
+        if os.path.exists(ip):
+            idf=pd.read_csv(ip)
+            for k in ('price_profile','export_price_profile'):
+                if k in idf.columns:
+                    for c in idf[k].dropna().astype(str).str.strip():
+                        if c: pc+=[x for x in s.profiles.columns if x==c or (x.startswith(c+'_') and x[len(c)+1:].isdigit())]
+        allp=s.profiles; s.profiles=allp.drop(columns=sorted(set(pc)))
+        problems=check_case(s); s.generators=allg; s.profiles=allp  # core checks; hydro and battery rows are checked by the engine
         if problems: raise CaseError(problems)
         def opt(f):
             p=os.path.join(path,f); return pd.read_csv(p) if os.path.exists(p) else None
@@ -350,6 +359,7 @@ def _block_cols(b):
     cols+=[np.asarray(u['_ch']).ravel() for u,_ in b['units'] if '_ch' in u]
     cols+=[np.asarray(l[4]).ravel() for l in b['lines']]+[np.asarray(l[5]).ravel() for l in b['lines']]
     cols+=[np.asarray(c[1]).ravel() for c in b['cl']]+[np.asarray(c[2]).ravel() for c in b['cl']]+[np.asarray(b['use']).ravel()]
+    if b.get('shed') is not None: cols.append(np.asarray(b['shed']).ravel())
     return np.unique(np.concatenate(cols))
 
 def compare_stages(b1,b2,fixed,years2):
