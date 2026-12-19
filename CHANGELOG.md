@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- Hourly import and export prices: `price_profile` and `export_price_profile` in `imports.csv` name columns of `profiles.csv`; a `<column>_<year>` column is used for that year when present. These columns are exempt from the capacity-factor check.
+- Economic load shedding in expansion and dispatch (`shed_usd_mwh`, `shed_frac` in `case.json`, as in open-pcm core). Shed energy is counted in `unserved_MWh` and reported separately as `shed_MWh` / `shed_MW`.
+
 ## 0.4.0
 
 - Preventive N-1 security for `expand_year()`, `expand()` and `pcm()`, configured by an optional `n1` block in `case.json`.
