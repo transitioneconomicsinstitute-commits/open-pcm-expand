@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Preventive N-1 security for `expand_year()`, `expand()` and `pcm()`, configured by an optional `n1` block in `case.json`.
+- Lean contingency sets (most-loaded non-radial AC branch per bus) and full sets (every non-radial AC branch), with monitored branch selection, emergency rating, tolerance and iterative pair rounds.
+- Built candidate lines enter the AC topology and the N-1 check in `pcm()`; unbuilt candidate lines stay controllable transport links during expansion.
+- Requires open-pcm >= 0.8.2.
+
 ## 0.3.0
 
 - Binary candidates (MILP), on by default for hydro, with site exclusivity for alternative projects at one site.
