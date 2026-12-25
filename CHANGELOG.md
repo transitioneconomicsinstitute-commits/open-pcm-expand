@@ -1,5 +1,10 @@
 # Changelog
 
+
+## Unreleased
+
+- `open-pcm-expand new FOLDER [--empty]` starts a case folder and `check CASE` validates one, as in open-pcm.
+- `open-pcm-expand export-to-pcm RESULT OUT [--case CASE] [--year Y]` writes an open-pcm case from a run: the base case plus the built generators, batteries (storage.csv) and lines. Python: `open_pcm_expand.export.export_to_pcm`. Runs now record the case folder in `case_path.txt` next to builds.csv.
 ## 0.4.1
 
 - Hourly import and export prices: `price_profile` and `export_price_profile` in `imports.csv` name columns of `profiles.csv`; a `<column>_<year>` column is used for that year when present. These columns are exempt from the capacity-factor check.

@@ -1,7 +1,9 @@
 """Command line:
   python -m open_pcm_expand CASE_DIR OUT_DIR --year Y | --years Y1 Y2 ... [--mode foresight|rolling] [--basis B] [--pcm]
+  open-pcm-expand new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y]
   python -m open_pcm_expand two-stage STAGE1_CASE STAGE2_CASE OUT_DIR --years1 ... --years2 ... [--pcm-years ...]"""
 import argparse, os, sys
+from .export import export_to_pcm
 from . import Case, expand_year, expand, expand_rolling, pcm, cum_builds, two_stage
 
 def main_two_stage(argv):
@@ -19,7 +21,44 @@ def main_two_stage(argv):
               threads=A.threads,mip_gap=A.mip_gap,time_limit=A.time_limit,out=A.out)
     print('done')
 
+def main_new_check_export(cmd,argv):
+    a=argparse.ArgumentParser(prog='open-pcm-expand '+cmd)
+    if cmd=='new':
+        a.add_argument('folder'); a.add_argument('--empty',action='store_true',help='headers only, instead of a copy of the synthetic example')
+        A=a.parse_args(argv); new_case(A.folder,empty=A.empty)
+        print(f'created {A.folder}. Edit the CSV files, then: open-pcm-expand check {A.folder}'); return 0
+    if cmd=='check':
+        a.add_argument('case'); A=a.parse_args(argv)
+        if not os.path.isdir(A.case): a.error(f'case folder not found: {A.case}')
+        try: Case(A.case)
+        except Exception as e:
+            print(e if hasattr(e,'problems') else f'invalid case: {e}'); return 1
+        print('ok'); return 0
+    a.add_argument('result',help='folder with builds.csv from a run'); a.add_argument('out')
+    a.add_argument('--case',help='base case folder (default: the one recorded by the run)')
+    a.add_argument('--year',type=int,help='only builds up to this year')
+    A=a.parse_args(argv)
+    try: s=export_to_pcm(A.result,A.out,case=A.case,year=A.year)
+    except (FileNotFoundError,FileExistsError,ValueError) as e: a.error(str(e))
+    print(f"wrote {A.out}: {s['generators']} generators, {s['storage']} storage, {s['lines']} lines"+(f", skipped {s['skipped']}" if s['skipped'] else '')+f". Run: open-pcm {A.out} OUT --year Y")
+    return 0
+
+def new_case(folder,empty=False):
+    import shutil
+    from open_pcm import workbook
+    if os.path.exists(folder) and os.listdir(folder): raise SystemExit(f'{folder} already exists and is not empty')
+    ex=os.path.join(os.path.dirname(os.path.abspath(__file__)),'examples','synthetic_4node')
+    if not empty:
+        shutil.copytree(ex,folder,dirs_exist_ok=True)
+        rm=os.path.join(folder,'README.md')
+        if os.path.exists(rm): os.remove(rm)
+    else:
+        workbook.new_case(folder,empty=True)
+        open(os.path.join(folder,'candidates_gen.csv'),'w').write('name,node,type,capex_usd_kw,life,max_mw,profile,heat_rate,fuel_usd_mmbtu,vom,energy_hours,rte\n')
+        open(os.path.join(folder,'candidates_lines.csv'),'w').write('name,from,to,max_mw,x_pu,capex_usd_mw,life\n')
+
 def main():
+    if len(sys.argv)>1 and sys.argv[1] in ('new','check','export-to-pcm'): return main_new_check_export(sys.argv[1],sys.argv[2:])
     if len(sys.argv)>1 and sys.argv[1]=='two-stage': return main_two_stage(sys.argv[2:])
     if len(sys.argv)>1 and sys.argv[1]=='demo':
         out=sys.argv[2] if len(sys.argv)>2 else 'open_pcm_expand_demo'
@@ -40,6 +79,7 @@ def main():
     elif A.mode=='foresight': b=expand(C,A.years,A.basis,threads=A.threads); ys=A.years
     else: b=expand_rolling(C,A.years,A.basis,ckpt=os.path.join(A.out,'checkpoints'),threads=A.threads); ys=A.years
     b.to_csv(os.path.join(A.out,'builds.csv'),index=False)
+    open(os.path.join(A.out,'case_path.txt'),'w').write(os.path.abspath(A.case))
     if A.pcm:
         y=ys[-1]; r=pcm(C,y,cum_builds(b,y),ckpt=os.path.join(A.out,'pcm_ckpt'),threads=A.threads)
         for k,v in r.items():
@@ -47,4 +87,4 @@ def main():
     print('done')
 
 if __name__=='__main__':
-    main()
+    sys.exit(main())
