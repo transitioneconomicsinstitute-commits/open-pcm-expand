@@ -114,6 +114,21 @@ r['fixed_hydro']; r['stage2']; r['pcm_summary']; r['gap']; r['cost1']; r['cost2'
 
 This writes `stage1_builds.csv`, `stage2_builds.csv`, `fixed_hydro.csv`, `pcm_summary.csv`, `stage_gap_MW.csv`, `stage_gap_cost.csv` and `pcm_<year>_*.csv`.
 
+## Use from Python
+
+```python
+import open_pcm_expand
+
+r = open_pcm_expand.run("my_case", years=[2027, 2028], out="plan")
+print(r.summary())            # number of builds, MW, years
+for b in r.builds:            # list of dicts, one per build
+    print(b)
+r.to_pcm("plan_case")         # writes a case that open-pcm can run
+# then: open_pcm.run_case("plan_case", year=2028)
+```
+
+`run` uses the same expansion calls as the command line. `years` may be one year or a list.
+
 ## Example data
 
 `examples/synthetic_4node` is a **synthetic** four-node system made by `scripts/make_synthetic_case.py` (seed 42). It includes candidate plants, two 4h BESS candidates, two candidate lines, 4 %/yr demand growth and a three-scenario `stochastic` basis. All the numbers are invented for testing and do not describe any real power system. With these inputs the deterministic rolling plan builds solar, wind, CCGT and both lines but no batteries. The stochastic perfect-foresight plan also adds about 62 MW of 4h BESS at node 4 in 2032.
