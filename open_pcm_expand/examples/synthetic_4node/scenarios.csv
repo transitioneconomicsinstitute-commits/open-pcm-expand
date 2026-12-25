@@ -1,0 +1,4 @@
+basis,name,load_factor,hydro_factor,prob
+stochastic,low,0.97,1.1,0.25
+stochastic,central,1.0,1.0,0.5
+stochastic,high,1.05,0.85,0.25

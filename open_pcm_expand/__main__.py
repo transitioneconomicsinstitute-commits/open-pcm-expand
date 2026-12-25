@@ -21,12 +21,19 @@ def main_two_stage(argv):
 
 def main():
     if len(sys.argv)>1 and sys.argv[1]=='two-stage': return main_two_stage(sys.argv[2:])
+    if len(sys.argv)>1 and sys.argv[1]=='demo':
+        out=sys.argv[2] if len(sys.argv)>2 else 'open_pcm_expand_demo'
+        case=os.path.join(os.path.dirname(os.path.abspath(__file__)),'examples','synthetic_4node')
+        print('Expanding the bundled synthetic 4-node example (year 2027).')
+        sys.argv=['open-pcm-expand',case,out,'--year','2027']
     a=argparse.ArgumentParser(prog='open-pcm-expand')
     a.add_argument('case'); a.add_argument('out'); a.add_argument('--year',type=int); a.add_argument('--years',type=int,nargs='+')
     a.add_argument('--mode',choices=['foresight','rolling'],default='rolling'); a.add_argument('--basis',default='deterministic')
     a.add_argument('--pcm',action='store_true',help='chronological full-year check of the last year on the chosen builds')
     a.add_argument('--threads',type=int,default=None,help='HiGHS threads (default: all cores)')
-    A=a.parse_args(); C=Case(A.case); os.makedirs(A.out,exist_ok=True)
+    A=a.parse_args()
+    if not os.path.isdir(A.case): a.error(f'case folder not found: {A.case} (try: open-pcm-expand demo out)')
+    C=Case(A.case); os.makedirs(A.out,exist_ok=True)
     if A.years is None and A.year is None: a.error('give --year or --years')
     if A.years is None:
         b=expand_year(C,A.year,A.basis,threads=A.threads); ys=[A.year]
