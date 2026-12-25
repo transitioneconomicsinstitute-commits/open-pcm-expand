@@ -1,0 +1,11 @@
+{
+ "description": "SYNTHETIC 4-node test system. Invented numbers; not a real power system.",
+ "base_year": 2026,
+ "discount_rate": 0.08,
+ "voll_usd_mwh": 1500,
+ "ref_node": 3,
+ "reserve_up_frac_load": 0.05,
+ "reserve_down_frac_load": 0.02,
+ "reserve_duration_h": 1.0,
+ "bess_init_soc_frac": 0.5
+}

@@ -79,6 +79,7 @@ pip install -e .[test]
 ## Quick start
 
 ```
+open-pcm-expand demo out    # one command: expands the bundled synthetic example, writes out/builds.csv
 python -m open_pcm_expand examples/synthetic_4node out --year 2027
 python -m open_pcm_expand examples/synthetic_4node out --years 2028 2030 2032 --mode rolling --pcm
 python -m open_pcm_expand examples/synthetic_4node out --years 2028 2030 2032 --mode foresight --basis stochastic
