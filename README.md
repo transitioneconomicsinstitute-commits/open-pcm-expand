@@ -80,6 +80,8 @@ pip install -e .[test]
 
 ```
 open-pcm-expand demo out    # one command: expands the bundled synthetic example, writes out/builds.csv
+open-pcm-expand new mycase     # start a case folder; then: open-pcm-expand check mycase
+open-pcm-expand export-to-pcm out pcm_case   # a case open-pcm can dispatch (open-pcm pcm_case OUT --year 2027)
 python -m open_pcm_expand examples/synthetic_4node out --year 2027
 python -m open_pcm_expand examples/synthetic_4node out --years 2028 2030 2032 --mode rolling --pcm
 python -m open_pcm_expand examples/synthetic_4node out --years 2028 2030 2032 --mode foresight --basis stochastic
