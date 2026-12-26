@@ -6,7 +6,7 @@ from open_pcm_expand import engine as E
 if os.environ.get('RUN_GUROBI_TESTS')!='1':
     pytest.skip('set RUN_GUROBI_TESTS=1 to run Gurobi tests',allow_module_level=True)
 gp=pytest.importorskip('gurobipy')
-CASE=os.path.join(os.path.dirname(__file__),'..','examples','synthetic_4node')
+CASE=os.path.join(os.path.dirname(__file__),'..','open_pcm_expand','examples','synthetic_4node')
 Q=lambda s:None
 
 def _row_dual_model(solver):

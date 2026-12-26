@@ -45,12 +45,12 @@ def cands(n_mid,n_top,n_city):
             dict(name='engines_city',node=n_city,type='thermal',capex_usd_kw=1000,fom_usd_kw_yr=20,life=25,max_mw=400,heat_rate=8.8,fuel_usd_mmbtu=14,vom=6)]
 
 # Stage 1: two zones, coast (load, thermal, solar, border) and river (all hydro)
-write(os.path.join(root,'examples','cascade_zonal'),
+write(os.path.join(root,'open_pcm_expand','examples','cascade_zonal'),
       [dict(node=1,name='Coast',peak_MW=150),dict(node=2,name='River',peak_MW=10)],
       gens(2,1),[dict(name='coast_river',**{'from':1,'to':2},MVA=400,x_pu=0.05,loss_pct=2.0)],
       cands(2,2,1),[],1,1)
 # Stage 2: seven buses; buses 5 (mid dam) and 6 (top dam) exist only once a candidate line reaches them
-write(os.path.join(root,'examples','cascade_nodal'),
+write(os.path.join(root,'open_pcm_expand','examples','cascade_nodal'),
       [dict(node=1,name='City',peak_MW=110),dict(node=2,name='Hub',peak_MW=25),dict(node=3,name='Mine',peak_MW=15),
        dict(node=4,name='LowDam',peak_MW=5),dict(node=5,name='MidDam',peak_MW=0),dict(node=6,name='TopDam',peak_MW=5),dict(node=7,name='Border',peak_MW=0)],
       gens(4,1),
