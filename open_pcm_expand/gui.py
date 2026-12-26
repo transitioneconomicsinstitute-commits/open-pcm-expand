@@ -89,6 +89,16 @@ def siting(case, tech):
     import open_pcm_expand as P
     return dict(tech=tech, ranking=S.rank_buses(P.Case(str(resolve_case(case))), tech))
 
+def routing(case, top):
+    """Line suggestions for a case (open_pcm_expand.routing.suggest_lines)."""
+    from . import routing as R
+    import open_pcm_expand as P
+    try: k = int(top or 5)
+    except ValueError: raise ValueError('top must be a whole number')
+    if not 1 <= k <= 50: raise ValueError('top must be between 1 and 50')
+    out = R.suggest_lines(P.Case(str(resolve_case(case))), k)
+    return dict(suggestions=json.loads(json.dumps(out, default=lambda o: o.item() if hasattr(o, 'item') else str(o))))
+
 def _managed(p):
     try: Path(p).resolve().relative_to(CASES_DIR.resolve()); return True
     except ValueError: return False
@@ -246,6 +256,7 @@ class Handler(BaseHTTPRequestHandler):
         routes = {'/api/examples': lambda: dict(examples=example_names(), default='synthetic_4node'),
                   '/api/network': lambda: network(q.get('case')),
                   '/api/siting': lambda: siting(q.get('case'), q.get('tech')),
+                  '/api/routing': lambda: routing(q.get('case'), q.get('top')),
                   '/api/builds': lambda: builds_geojson(RUNS[q.get('run')]) if q.get('run') in RUNS else (_ for _ in ()).throw(ValueError('unknown run'))}
         if u.path in routes: return self._guard(routes[u.path])
         self._send(404, json.dumps(dict(error='not found')))

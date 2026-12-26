@@ -129,3 +129,12 @@ def test_siting_endpoint(server, tmp_path, monkeypatch):
     with pytest.raises(urllib.error.HTTPError) as e: get(server + '/api/siting?case=synthetic_4node&tech=coal')
     assert e.value.code == 400
     assert b'id="st"' in urllib.request.urlopen(server + '/').read()
+
+def test_routing_endpoint(server, tmp_path, monkeypatch):
+    monkeypatch.setenv('HOME', str(tmp_path))
+    d = get(server + '/api/routing?case=synthetic_4node&top=3')
+    s = d['suggestions']
+    assert 0 < len(s) <= 3 and {'from_bus', 'to_bus', 'names', 'km', 'score', 'reasons', 'reactance'} <= set(s[0])
+    with pytest.raises(urllib.error.HTTPError) as e: get(server + '/api/routing?case=synthetic_4node&top=x')
+    assert e.value.code == 400
+    assert b'id="sugt"' in urllib.request.urlopen(server + '/').read()
