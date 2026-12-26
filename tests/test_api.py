@@ -25,7 +25,7 @@ def test_format_summary(tmp_path):
 def test_to_excel_and_cli(tmp_path, monkeypatch):
     import pytest, sys
     pytest.importorskip('openpyxl')
-    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('HOME', str(tmp_path)); monkeypatch.setenv('USERPROFILE', str(tmp_path))
     import openpyxl
     from open_pcm_expand import api, gui
     from open_pcm_expand.__main__ import main
@@ -38,7 +38,7 @@ def test_to_excel_and_cli(tmp_path, monkeypatch):
 
 def test_sweep(tmp_path, monkeypatch, capsys):
     import sys, hashlib
-    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('HOME', str(tmp_path)); monkeypatch.setenv('USERPROFILE', str(tmp_path))
     f=os.path.join(CASE,'candidates_gen.csv'); h=hashlib.md5(open(f,'rb').read()).hexdigest()
     t=X.sweep(CASE,'solar',[1.0,3.0],2027,out=tmp_path/'sw')
     assert list(t['scale'])==[1.0,3.0] and {'tech_mw','total_mw','total_capex_musd'}<=set(t.columns)
@@ -50,7 +50,7 @@ def test_sweep(tmp_path, monkeypatch, capsys):
 
 def test_total_cost(tmp_path, monkeypatch):
     import json, math, pytest
-    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('HOME', str(tmp_path)); monkeypatch.setenv('USERPROFILE', str(tmp_path))
     r=X.run(CASE,2027,tmp_path/'o')
     assert r.total_cost_musd and r.total_cost_musd>0 and 'Total system cost' in r.summary()
     b=r.cost_breakdown; assert math.isclose(b['capex']+b['fixed_om']+b['operations'],b['total'],abs_tol=0.01)
