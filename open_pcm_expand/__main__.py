@@ -1,7 +1,7 @@
 import os
 """Command line:
   python -m open_pcm_expand CASE_DIR OUT_DIR --year Y | --years Y1 Y2 ... [--mode foresight|rolling] [--basis B] [--pcm]
-  open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y] | export-results CASE_OR_RESULT [--out F.xlsx] | doctor [--json] | runs [--json] | compare A B [--csv OUT] | dispatch RESULT [--year Y] [--hours N] | site CASE --tech solar|wind|thermal|bess
+  open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | info CASE [--json] | export-to-pcm RESULT OUT [--case CASE] [--year Y] | export-results CASE_OR_RESULT [--out F.xlsx] | doctor [--json] | runs [--json] | compare A B [--csv OUT] | dispatch RESULT [--year Y] [--hours N] | site CASE --tech solar|wind|thermal|bess
   python -m open_pcm_expand two-stage STAGE1_CASE STAGE2_CASE OUT_DIR --years1 ... --years2 ... [--pcm-years ...]"""
 import argparse, json, os, shlex, subprocess, sys
 from .export import export_to_pcm
@@ -39,6 +39,15 @@ def case_problems(case):
             problems=list(e.problems) if hasattr(e,'problems') else [f'case: invalid case: {e}. Fix: read the message above and correct that file']
     return problems
 
+def case_info(path):
+    """Short summary of a case folder, read with the same Case loader the run uses."""
+    C=Case(path); g=C.generators; cg=getattr(C,'cand_gen',None); cl=getattr(C,'cand_lines',None)
+    years=[int(y) for y in C.growth.index] if getattr(C,'growth',None) is not None else [int(C.cfg['base_year'])]
+    by=[{'type':str(t),'count':int(len(d)),'mw':round(float(d.mw.sum()),1)} for t,d in g.groupby('type')] if len(g) else []
+    return {'case':str(path),'years':years,'nodes':int(len(C.nodes)),'generators':by,'generators_total':{'count':int(len(g)),'mw':round(float(g.mw.sum()),1)},
+        'candidate_generators':0 if cg is None else int(len(cg)),'candidate_lines':0 if cl is None else int(len(cl)),
+        'peak_mw':{str(y):round(float(C.peaks(y).sum()),1) for y in years}}
+
 def main_new_check_export(cmd,argv):
     a=argparse.ArgumentParser(prog='open-pcm-expand '+cmd)
     if cmd=='new':
@@ -53,6 +62,20 @@ def main_new_check_export(cmd,argv):
         if A.json: print(json.dumps(problem_rows(problems),indent=2)); return 1 if problems else 0
         if problems: print(format_problems(problems)); return 1
         print('ok'); return 0
+    if cmd=='info':
+        a.add_argument('case'); a.add_argument('--json',action='store_true',help='print the summary as JSON'); A=a.parse_args(argv)
+        if not os.path.isdir(A.case): a.error(f'case folder not found: {A.case}')
+        problems=case_problems(A.case)
+        if problems:
+            from open_pcm.validate import format_problems
+            print(format_problems(problems)); print(f'Fix the problems above, then: open-pcm-expand info {A.case}'); return 1
+        i=case_info(A.case)
+        if A.json: print(json.dumps(i,indent=2)); return 0
+        print(f"Case {i['case']}: ok\nYears: {i['years'][0]}-{i['years'][-1]} ({len(i['years'])} years)\nNodes: {i['nodes']}")
+        print('Existing generators: '+f"{i['generators_total']['count']}, {i['generators_total']['mw']:,.0f} MW")
+        for r in i['generators']: print(f"  {r['type']}: {r['count']}, {r['mw']:,.0f} MW")
+        print(f"Candidate generators: {i['candidate_generators']}\nCandidate lines: {i['candidate_lines']}")
+        print('Peak load (MW): '+', '.join(f'{y} {v:,.0f}' for y,v in i['peak_mw'].items())); return 0
     if cmd=='dispatch':
         a.add_argument('result',help='folder with builds.csv from a run'); a.add_argument('--year',type=int); a.add_argument('--hours',type=int,help='dispatch only the first N hours')
         A=a.parse_args(argv)
@@ -123,7 +146,7 @@ def main():
 def _main():
     if len(sys.argv)>1 and sys.argv[1]=='gui':
         from .gui import main as gui_main; return gui_main(sys.argv[2:])
-    if len(sys.argv)>1 and sys.argv[1] in ('new','check','export-to-pcm','dispatch','export-results'): return main_new_check_export(sys.argv[1],sys.argv[2:])
+    if len(sys.argv)>1 and sys.argv[1] in ('new','check','info','export-to-pcm','dispatch','export-results'): return main_new_check_export(sys.argv[1],sys.argv[2:])
     if len(sys.argv)>1 and sys.argv[1]=='doctor':
         a=argparse.ArgumentParser(prog='open-pcm-expand doctor',description='Check the installation. Exit 0 if no check FAILs, 1 otherwise.')
         a.add_argument('--json',action='store_true',help='print the checks as JSON rows'); A=a.parse_args(sys.argv[2:])
