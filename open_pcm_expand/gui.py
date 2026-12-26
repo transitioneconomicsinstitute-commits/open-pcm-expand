@@ -1,5 +1,5 @@
 """Local map interface for open-pcm-expand: stdlib HTTP server on 127.0.0.1 and one HTML page (gui_page.html).
-JSON endpoints: /api/examples, /api/network?case=, POST /api/run, /api/builds?run=, POST /api/export."""
+JSON endpoints: /api/examples, /api/network?case=, POST /api/run, /api/builds?run=, POST /api/export, POST /api/sweep, GET /api/sweep_status."""
 import argparse, json, math, os, shutil, sys, threading, uuid, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -202,7 +202,7 @@ def builds_geojson(result):
             ang = 2 * math.pi * k / 6 + 0.5; r = 0.05 * span
             x, y0 = pos[n]; gen.append(_feat(_pt((x + r * math.cos(ang), y0 + r * math.sin(ang))), node=n, **row))
     return dict(years=result.years, builds=rows, generators=_fc(gen), lines=_fc(lines),
-                capex_musd_by_year=[dict(year=y, capex_musd=round(v, 3)) for y, v in sorted(capex.items())], summary=_summary(rows, result.years), out=result.out,
+                capex_musd_by_year=[dict(year=y, capex_musd=round(v, 3)) for y, v in sorted(capex.items())], summary=_summary(rows, result.years), out=result.out, cost_breakdown=result.cost_breakdown,
                 by_tech=api.build_summary(result.builds, str(case))[0], total=api.build_summary(result.builds, str(case))[1])
 
 def run_case(body):
@@ -223,6 +223,30 @@ def export_run(body):
     out = body.get('out') or os.path.join(os.path.expanduser('~'), 'open_pcm_expand_export', str(body['run']))
     if not os.path.isabs(out): raise ValueError('give an absolute output folder')
     s = r.to_pcm(out); s['out'] = out; return s
+
+SWEEP = dict(state='idle')   # capex sweep: one at a time, run in a background thread
+
+def _sweep_worker(case, tech, scales):
+    try:
+        df = api.sweep(str(case), tech, scales)
+        rows = [{k: (None if isinstance(v, float) and not math.isfinite(v) else v) for k, v in r.items()} for r in df.to_dict('records')]
+        res = dict(state='done', tech=tech, rows=rows)
+    except Exception as e:
+        res = dict(state='error', error=str(e))
+    with _lock: SWEEP.clear(); SWEEP.update(res)
+
+def start_sweep(body):
+    p = resolve_case(body.get('case')); tech = body.get('tech')
+    if tech not in ('solar', 'wind', 'thermal', 'bess'): raise ValueError('tech must be solar, wind, thermal or bess')
+    sc = body.get('scales')
+    if not isinstance(sc, list) or not 1 <= len(sc) <= 10 or any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or x <= 0 for x in sc): raise ValueError('scales must be 1 to 10 numbers above zero')
+    with _lock:
+        if SWEEP.get('state') == 'running': raise Busy('a sweep is already running')
+        SWEEP.clear(); SWEEP.update(state='running')
+    threading.Thread(target=_sweep_worker, args=(p, tech, [float(x) for x in sc]), daemon=True).start()
+    return dict(state='running')
+
+class Busy(Exception): pass
 
 DISPATCH = {}          # run id -> open-pcm result folder report path
 
@@ -246,6 +270,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(d)
     def _guard(self, fn):
         try: self._send(200, json.dumps(fn(), allow_nan=False))
+        except Busy as e: self._send(409, json.dumps(dict(error=str(e))))
         except (ValueError, KeyError, json.JSONDecodeError, FileExistsError, FileNotFoundError) as e: self._send(400, json.dumps(dict(error=str(e))))
         except Exception:
             import traceback; traceback.print_exc(); self._send(500, json.dumps(dict(error='the request failed; see the server window')))
@@ -264,6 +289,9 @@ class Handler(BaseHTTPRequestHandler):
                 with tempfile.TemporaryDirectory() as t: data = open(r.to_excel(os.path.join(t, 'results.xlsx')), 'rb').read()
             except ImportError as e: return self._send(400, json.dumps(dict(error=str(e))))
             self._send(200, data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'attachment; filename="open_pcm_expand_results.xlsx"'); return
+        if u.path == '/api/sweep_status':
+            with _lock: d = dict(SWEEP)
+            return self._send(200, json.dumps(d, allow_nan=False))
         routes = {'/api/examples': lambda: dict(examples=example_names(), default='synthetic_4node'),
                   '/api/network': lambda: network(q.get('case')),
                   '/api/siting': lambda: siting(q.get('case'), q.get('tech')),
@@ -274,7 +302,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path)
         def body(): return json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
-        routes = {'/api/run': run_case, '/api/export': export_run, '/api/dispatch': dispatch_run,
+        routes = {'/api/run': run_case, '/api/export': export_run, '/api/dispatch': dispatch_run, '/api/sweep': start_sweep,
                   '/api/candidates/add': add_candidate, '/api/candidates/delete': delete_candidate}
         if u.path in routes: return self._guard(lambda: routes[u.path](body()))
         self._send(404, json.dumps(dict(error='not found')))
