@@ -12,6 +12,7 @@ requires-python = ">=3.9"
 dependencies = ["open-pcm>=0.8.2", "numpy", "pandas"]
 [project.optional-dependencies]
 test = ["pytest"]
+excel = ["openpyxl"]
 [project.scripts]
 open-pcm-expand = "open_pcm_expand.__main__:main"
 open-pcm-expand-gui = "open_pcm_expand.gui:main"
