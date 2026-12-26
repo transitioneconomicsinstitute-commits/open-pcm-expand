@@ -1,3 +1,4 @@
+import json
 """Expansion drivers: single year, perfect-foresight multi-year, rolling (myopic) multi-year, the post-build
 chronological full-year PCM check, and the two-stage plan (long-horizon hydro choice, then nodal expansion
 with the hydro fixed, checked hour by hour)."""
@@ -180,7 +181,8 @@ def expand_year(case, year, basis='deterministic', fixed_builds=None, log=print,
     m=_solve_n1(case,lambda n1: E.build(case,blocks,invest=dict(years=[year],exclude=exclude),fixed_builds=fixed_builds,threads=threads,n1=n1),
                 f'expansion {year}',mip_gap,time_limit,log)
     log(f'expansion {year} {m["status"]}')
-    return pd.DataFrame(_rows(m,basis),columns=['basis','year','name','kind','type','MW']).drop(columns='basis')
+    d=pd.DataFrame(_rows(m,basis),columns=['basis','year','name','kind','type','MW']).drop(columns='basis')
+    d.attrs['cost']=_total_cost(m,case,year); return d
 
 def expand(case, years, basis='deterministic', log=print, threads=None, fixed_builds=None, exclude=(), tail=0, days=None,
            mip_gap=1e-4, time_limit=None, return_model=False):
@@ -201,27 +203,33 @@ def expand(case, years, basis='deterministic', log=print, threads=None, fixed_bu
     t=time.time(); m=_solve_n1(case,lambda n1: E.build(case,blocks,invest=dict(years=list(years),tail=tail,exclude=exclude),fixed_builds=fixed_builds,threads=threads,n1=n1),
                               f'expansion {basis}',mip_gap,time_limit,log)
     log(f'{basis} perfect foresight {m["status"]} {time.time()-t:.1f}s')
-    b=pd.DataFrame(_rows(m,basis),columns=['basis','year','name','kind','type','MW'])
+    b=pd.DataFrame(_rows(m,basis),columns=['basis','year','name','kind','type','MW']); b.attrs['cost']=_total_cost(m,case,years[-1]+tail)
     return (b,m) if return_model else b
 
 def expand_rolling(case, years, basis='deterministic', step=None, log=print, ckpt=None, threads=None, exclude=(), days=None):
     """Rolling (myopic) expansion: each step optimises builds for its year given all earlier builds, with one
     annuity against one year of operations. With ckpt (a directory) each year is written to builds_<year>.csv
     and an interrupted run resumes from the existing files."""
-    rows=[]; built={}
+    rows=[]; built={}; costs=[]
     if ckpt: os.makedirs(ckpt,exist_ok=True)
     for y in years:
         f=ckpt and os.path.join(ckpt,f'builds_{y}.csv')
         if f and os.path.exists(f):
-            d=pd.read_csv(f)
+            d=pd.read_csv(f); cf=f[:-4]+'_cost.json'
+            if os.path.exists(cf): costs.append(json.load(open(cf)))
         else:
             t=time.time(); d=expand_year(case,y,basis,fixed_builds=dict(built),log=lambda s:None,threads=threads,exclude=exclude,days=days).assign(basis=basis)
             log(f'{basis} {y} Optimal {time.time()-t:.1f}s')
-            if f: d.to_csv(f,index=False)
+            if d.attrs.get('cost'): costs.append(d.attrs['cost'])
+            if f:
+                d.to_csv(f,index=False)
+                if d.attrs.get('cost'): json.dump(d.attrs['cost'],open(f[:-4]+'_cost.json','w'))
         rows+=d.to_dict('records')
         for r in d.itertuples():
             if r.MW>1: built[r.name]=built.get(r.name,0)+r.MW
-    return pd.DataFrame(rows)
+    out=pd.DataFrame(rows)
+    if len(costs)==len(list(years)): out.attrs['cost']={k:sum(c[k] for c in costs) for k in ('capital','capex','fixed_om','operations','total')}
+    return out
 
 def rolling_years(first,last,step=2):
     return list(range(first,last+1,step))
@@ -344,14 +352,15 @@ def _plan_year(years,y):
 def _total_cost(m,case,until):
     """Discounted capital plus operations up to `until` for a solved expand() model."""
     BY=case.cfg['base_year']; D=case.cfg['discount_rate']; x=m['x']; K={k['name']:k for k in m['K']}
-    cap=sum(x[v]*(K[n]['capex']*E.crf(D,K[n]['life'])+K[n]['fom'])*sum(1/(1+D)**(t-BY) for t in range(y,until+1))
-            for (n,y),v in m['NV'].items() if y<=until)
+    df=lambda y: sum(1/(1+D)**(t-BY) for t in range(y,until+1))
+    capex=sum(x[v]*K[n]['capex']*E.crf(D,K[n]['life'])*df(y) for (n,y),v in m['NV'].items() if y<=until)
+    fom=sum(x[v]*K[n]['fom']*df(y) for (n,y),v in m['NV'].items() if y<=until); cap=capex+fom
     ops=0.; cs=np.concatenate(m['lp'].c)
     for b in m['blocks']:
         if b['B']['year']>until: continue
         cols=_block_cols(b)
         ops+=float(cs[cols]@m['x'][cols])
-    return dict(until=until,capital=float(cap),operations=float(ops),total=float(cap+ops))
+    return dict(until=until,capital=float(cap),capex=float(capex),fixed_om=float(fom),operations=float(ops),total=float(cap+ops))
 
 def _block_cols(b):
     """Operating columns of a block: dispatch, flows, unserved energy and imports (all priced per hour)."""
