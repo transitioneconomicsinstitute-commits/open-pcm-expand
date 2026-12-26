@@ -251,3 +251,8 @@ def test_error_carries_help(server):
     with pytest.raises(urllib.error.HTTPError) as e: post(server + '/api/run', dict(case='nope_case', years=[2027]))
     d = json.load(e.value)
     assert e.value.code == 400 and d['error'] and d['help']
+
+def test_page_has_run_elapsed_status(server):
+    page = urllib.request.urlopen(server + '/').read().decode()
+    assert 'id="msg" aria-live="polite"' in page
+    assert "'Running, '" in page and 'elapsed' in page and "$('run').disabled=true" in page
