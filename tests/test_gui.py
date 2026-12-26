@@ -286,3 +286,8 @@ def test_page_has_builds_list_and_reduced_motion(server):
     h = urllib.request.urlopen(server + '/').read().decode()
     assert 'id="byl"' in h and 'Builds in this year' in h
     assert 'prefers-reduced-motion: reduce' in h and 'jumpTo' in h and 'flyTo' in h
+
+
+def test_page_has_map_summary(server):
+    h = urllib.request.urlopen(server + '/').read().decode()
+    assert 'id="mapsum"' in h and 'aria-live="polite"' in h and 'function mapSummary' in h and 'mapSummary(v,y)' in h
