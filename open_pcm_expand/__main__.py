@@ -81,6 +81,14 @@ def main():
         from .siting import rank_buses
         for i,r in enumerate(rank_buses(Case(A.case),A.tech)[:A.top],1): print(f"{i}. bus {r['bus']} ({r['name']}) score {r['score']:.2f}: {r['reasons']}")
         return 0
+    if len(sys.argv)>1 and sys.argv[1]=='route':
+        a=argparse.ArgumentParser(prog='open-pcm-expand route',description='Screening heuristic: suggest new lines between unconnected buses.')
+        a.add_argument('case'); a.add_argument('--top',type=int,default=5)
+        A=a.parse_args(sys.argv[2:])
+        if not os.path.isdir(A.case): a.error(f'case folder not found: {A.case}')
+        from .routing import suggest_lines
+        for i,r in enumerate(suggest_lines(Case(A.case),A.top),1): print(f"{i}. {r['names'][0]} -> {r['names'][1]} ({r['from_bus']}-{r['to_bus']}) score {r['score']:.2f}, x {r['reactance']}: {r['reasons']}")
+        return 0
     if len(sys.argv)>1 and sys.argv[1]=='two-stage': return main_two_stage(sys.argv[2:])
     if len(sys.argv)>1 and sys.argv[1]=='demo':
         out=sys.argv[2] if len(sys.argv)>2 else 'open_pcm_expand_demo'
