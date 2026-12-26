@@ -34,3 +34,35 @@ def run(case, years=None, out=None, mode='rolling', basis='deterministic', threa
     b.to_csv(os.path.join(out,'builds.csv'),index=False)
     if path: open(os.path.join(out,'case_path.txt'),'w').write(os.path.abspath(path))
     return ExpandResult(b,ys,path,out)
+
+
+def build_costs(case, builds):
+    """Capex in million USD for each build dict (candidates_gen.csv capex_usd_kw, candidates_lines.csv capex_usd_mw); 0 if unknown."""
+    import pandas as pd
+    def rd(n):
+        f=os.path.join(case,n) if case else None
+        return pd.read_csv(f) if f and os.path.isfile(f) else pd.DataFrame()
+    cg,cl=rd('candidates_gen.csv'),rd('candidates_lines.csv')
+    g={r.name:r for r in cg.itertuples()}; l={r.name:r for r in cl.itertuples()}
+    out=[]
+    for b in builds:
+        if b['kind']=='line' and b['name'] in l: c=b['MW']*float(l[b['name']].capex_usd_mw)
+        elif b['name'] in g and 'capex_usd_kw' in cg.columns: c=b['MW']*1000*float(g[b['name']].capex_usd_kw)
+        else: c=0.0
+        out.append(c/1e6)
+    return out
+
+def build_summary(builds, case=None, min_mw=0.01):
+    """Rows of MW and capex (million USD) by year and technology, then a total. builds: list of dicts with year, type, MW, name, kind."""
+    cost=build_costs(case,builds); acc={}
+    for b,c in zip(builds,cost):
+        if (b.get('MW') or 0)<min_mw: continue
+        k=(int(b['year']),str(b['type'])); a=acc.setdefault(k,[0.0,0.0]); a[0]+=b['MW']; a[1]+=c
+    rows=[dict(year=y,type=t,MW=round(a[0],1),capex_musd=round(a[1],1)) for (y,t),a in sorted(acc.items())]
+    return rows, dict(MW=round(sum(r['MW'] for r in rows),1), capex_musd=round(sum(r['capex_musd'] for r in rows),1))
+
+def format_summary(builds, case=None):
+    rows,tot=build_summary(builds,case)
+    if not rows: return 'No builds chosen.'
+    L=[f"{'year':>6} {'technology':<12} {'MW':>10} {'capex $M':>10}"]+[f"{r['year']:>6} {r['type']:<12} {r['MW']:>10,.1f} {r['capex_musd']:>10,.1f}" for r in rows]
+    L.append(f"{'total':>6} {'':<12} {tot['MW']:>10,.1f} {tot['capex_musd']:>10,.1f}"); return '\n'.join(L)

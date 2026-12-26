@@ -12,3 +12,8 @@ def test_run_and_export(tmp_path):
 def test_missing_case(tmp_path):
     import pytest
     with pytest.raises(FileNotFoundError): X.run(tmp_path/'nope')
+
+def test_format_summary(tmp_path):
+    r=X.run(CASE,2027,tmp_path/'o')
+    t=X.api.format_summary(r.builds,CASE)
+    assert 'total' in t and 'capex' in t
