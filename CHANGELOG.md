@@ -32,6 +32,11 @@
 
 - Stale hints are cleared on line suggestion rows.
 - Tests run with a temporary HOME and GUI cases folder, and fail if the real cases folder gains entries.
+- Tests also use a temporary home on Windows (`USERPROFILE` as well as `HOME`).
+- Errors are shown with a plain-language hint: a "Hint:" line in the CLI and in the GUI. Set `OPEN_PCM_EXPAND_DEBUG=1` to see the full traceback.
+- The "Next steps" commands printed after a run are quoted so they paste correctly on Windows.
+- The GUI shows elapsed time while a run is going and disables Run until it finishes.
+- GUI accessibility: labelled form fields, a live status region, a visible focus outline and a labelled map region.
 
 ## 0.4.1
 
