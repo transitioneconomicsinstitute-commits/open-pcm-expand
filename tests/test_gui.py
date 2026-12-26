@@ -93,3 +93,31 @@ def test_run_uses_added_candidate(server, cases):
     r = post(server + '/api/candidates/add', dict(case='synthetic_4node', kind='gen', node=2, type='solar', max_mw=100, capex_usd_kw=300))
     out = post(server + '/api/run', dict(case=r['case'], years=[2027]))
     assert any(b['name'] == 'user_gen_1' for b in out['builds'])
+
+def test_candidate_fields_and_map_layers(server, cases):
+    import pandas as pd
+    n = get(server + '/api/network?case=synthetic_4node')
+    assert len(n['candidate_gens']['features']) == len(pd.read_csv(gui.EXAMPLES / 'synthetic_4node' / 'candidates_gen.csv'))
+    assert n['defaults']['gen']['rte'] == 0.85 and n['defaults']['line']['life'] == 40
+    u = '/api/candidates/add'
+    r = post(server + u, dict(case='synthetic_4node', kind='gen', node=2, type='thermal', max_mw=50, capex_usd_kw=900, life=20, heat_rate=8, fuel_usd_mmbtu=4, vom=2))
+    post(server + u, dict(case=r['case'], kind='gen', node=2, type='bess', max_mw=50, capex_usd_kw=900, energy_hours=2, rte=0.9))
+    post(server + u, dict(case=r['case'], kind='line', **{'from': 1, 'to': 4}, max_mw=100, cost_usd_mw_km=500, life=30, x_pu=0.2))
+    g = pd.read_csv(cases / 'synthetic_4node' / 'candidates_gen.csv').iloc[-2:]
+    assert (g.life.tolist(), g.heat_rate.iloc[0], g.fuel_usd_mmbtu.iloc[0], g.vom.iloc[0], g.energy_hours.iloc[1], g.rte.iloc[1]) == ([20, 15], 8, 4, 2, 2, 0.9)
+    l = pd.read_csv(cases / 'synthetic_4node' / 'candidates_lines.csv').iloc[-1]
+    assert l.life == 30 and l.x_pu == 0.2
+    n = get(server + '/api/network?case=' + r['case'])
+    assert sum(f['properties']['user'] for f in n['candidate_gens']['features']) == 2
+    assert n['candidate_lines']['features'][-1]['properties']['user']
+
+@pytest.mark.parametrize('body', [
+    dict(kind='gen', node=1, type='solar', max_mw=1, capex_usd_kw=1, life=0),
+    dict(kind='gen', node=1, type='thermal', max_mw=1, capex_usd_kw=1, heat_rate=-1),
+    dict(kind='gen', node=1, type='bess', max_mw=1, capex_usd_kw=1, rte=1.5),
+    dict(kind='gen', node=1, type='bess', max_mw=1, capex_usd_kw=1, energy_hours='x'),
+    dict(kind='line', max_mw=1, cost_usd_mw_km=1, x_pu=0, **{'from': 1, 'to': 2}),
+    dict(kind='line', max_mw=1, cost_usd_mw_km=1, life=-5, **{'from': 1, 'to': 2})])
+def test_new_field_validation(server, cases, body):
+    with pytest.raises(urllib.error.HTTPError) as e: post(server + '/api/candidates/add', dict(case='synthetic_4node', **body))
+    assert e.value.code == 400 and not cases.exists()
