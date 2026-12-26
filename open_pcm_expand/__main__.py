@@ -1,6 +1,6 @@
 """Command line:
   python -m open_pcm_expand CASE_DIR OUT_DIR --year Y | --years Y1 Y2 ... [--mode foresight|rolling] [--basis B] [--pcm]
-  open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y] | dispatch RESULT [--year Y] [--hours N] | site CASE --tech solar|wind|thermal|bess
+  open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y] | export-results CASE_OR_RESULT [--out F.xlsx] | dispatch RESULT [--year Y] [--hours N] | site CASE --tech solar|wind|thermal|bess
   python -m open_pcm_expand two-stage STAGE1_CASE STAGE2_CASE OUT_DIR --years1 ... --years2 ... [--pcm-years ...]"""
 import argparse, os, sys
 from .export import export_to_pcm
@@ -46,6 +46,18 @@ def main_new_check_export(cmd,argv):
         except ImportError as e: print(e); return 1
         except (FileNotFoundError,FileExistsError,ValueError) as e: a.error(str(e))
         print(f'mean price {r.mean_price:.2f} USD/MWh, unserved {r.unserved_mwh:,.1f} MWh of {r.load_mwh:,.0f} MWh. Report: {r.report}'); return 0
+    if cmd=='export-results':
+        a.add_argument('case',help='results folder of a run (builds.csv and case_path.txt)'); a.add_argument('--out',help='workbook path (default: results.xlsx in that folder)')
+        A=a.parse_args(argv)
+        from .api import ExpandResult
+        import pandas as pd
+        f=os.path.join(A.case,'builds.csv'); cp=os.path.join(A.case,'case_path.txt')
+        if not os.path.exists(f): a.error(f'{A.case} has no builds.csv (run open-pcm-expand first)')
+        df=pd.read_csv(f); ys=sorted(int(y) for y in df['year'].unique()) if 'year' in df and len(df) else [0]
+        r=ExpandResult(df,ys,open(cp).read().strip() if os.path.exists(cp) else None,A.case)
+        try: p=r.to_excel(A.out or os.path.join(A.case,'results.xlsx'))
+        except ImportError as e: print(e); return 1
+        print(f'wrote {p}'); return 0
     a.add_argument('result',help='folder with builds.csv from a run'); a.add_argument('out')
     a.add_argument('--case',help='base case folder (default: the one recorded by the run)')
     a.add_argument('--year',type=int,help='only builds up to this year')
@@ -72,7 +84,7 @@ def new_case(folder,empty=False):
 def main():
     if len(sys.argv)>1 and sys.argv[1]=='gui':
         from .gui import main as gui_main; return gui_main(sys.argv[2:])
-    if len(sys.argv)>1 and sys.argv[1] in ('new','check','export-to-pcm','dispatch'): return main_new_check_export(sys.argv[1],sys.argv[2:])
+    if len(sys.argv)>1 and sys.argv[1] in ('new','check','export-to-pcm','dispatch','export-results'): return main_new_check_export(sys.argv[1],sys.argv[2:])
     if len(sys.argv)>1 and sys.argv[1]=='site':
         a=argparse.ArgumentParser(prog='open-pcm-expand site',description='Screening heuristic: rank buses for a new unit.')
         a.add_argument('case'); a.add_argument('--tech',required=True,choices=['solar','wind','thermal','bess']); a.add_argument('--top',type=int,default=10)
