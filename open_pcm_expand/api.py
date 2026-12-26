@@ -14,6 +14,32 @@ class ExpandResult:
     def to_pcm(s, out):
         """Write an open-pcm case with the builds applied (see export_to_pcm); returns its summary dict."""
         return export_to_pcm(s.out, os.fspath(out), case=s.case)
+    def to_excel(s, path):
+        """Write an Excel workbook (Summary, Builds, By technology and year, Candidates); needs openpyxl (pip install "open-pcm-expand[excel]"). Returns the path."""
+        try: import openpyxl  # noqa: F401
+        except ImportError: raise ImportError('Excel export needs openpyxl: pip install "open-pcm-expand[excel]"') from None
+        import pandas as pd
+        path=os.fspath(path); b=[x for x in s.builds]; cost=build_costs(s.case,b)
+        rows,tot=build_summary(b,s.case)
+        def rd(n):
+            f=os.path.join(s.case,n) if s.case else None
+            return pd.read_csv(f) if f and os.path.isfile(f) else pd.DataFrame()
+        cg,cl=rd('candidates_gen.csv'),rd('candidates_lines.csv')
+        gn=dict(zip(cg['name'],cg['node'])) if 'node' in cg else {}; ln=dict(zip(cl['name'],zip(cl['from'],cl['to']))) if 'from' in cl else {}
+        def bus_of(x):
+            if x.get('kind')=='line' and x['name'] in ln: return f'{ln[x["name"]][0]}-{ln[x["name"]][1]}'
+            return gn.get(x['name'])
+        bd=pd.DataFrame([dict(year=x.get('year'),name=x.get('name'),technology=x.get('type'),bus=bus_of(x),MW=x.get('MW'),capex_musd=round(c,3)) for x,c in zip(b,cost)])
+        summ=pd.DataFrame([('Years',f"{s.years[0]}-{s.years[-1]}"),('Builds',len(b)),('Total MW',tot['MW']),('Total capex (million USD)',tot['capex_musd']),('Case',s.case or ''),('Results folder',s.out)],columns=['Item','Value'])
+        by=pd.DataFrame(rows,columns=['year','type','MW','capex_musd']).rename(columns={'type':'technology'})
+        cand=[]
+        for n,k in (('candidates_gen.csv','generator'),('candidates_lines.csv','line')):
+            f=os.path.join(s.case,n) if s.case else None
+            if f and os.path.isfile(f): d=pd.read_csv(f); d.insert(0,'kind',k); cand.append(d)
+        cd=pd.concat(cand,ignore_index=True) if cand else pd.DataFrame(columns=['kind','name'])
+        with pd.ExcelWriter(path,engine='openpyxl') as w:
+            for nm,d in (('Summary',summ),('Builds',bd),('By technology and year',by),('Candidates',cd)): d.to_excel(w,sheet_name=nm,index=False)
+        return path
     def dispatch(s, year=None, hours=None, out=None):
         """Export the builds to an open-pcm case and run open-pcm on it (year: last built year by default;
         hours: number of hours from the start of the year, default the open-pcm default). Returns open-pcm's RunResult

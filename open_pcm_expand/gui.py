@@ -238,10 +238,12 @@ def dispatch_run(body):
 class Handler(BaseHTTPRequestHandler):
     server_version = 'open-pcm-expand-gui'
     def log_message(self, fmt, *a): sys.stderr.write('%s - %s\n' % (self.address_string(), fmt % a))
-    def _send(self, status, body, ct='application/json; charset=utf-8'):
+    def _send(self, status, body, ct='application/json; charset=utf-8', disp=None):
         d = body if isinstance(body, bytes) else body.encode('utf-8')
         self.send_response(status); self.send_header('Content-Type', ct); self.send_header('Content-Length', str(len(d)))
-        self.send_header('Cache-Control', 'no-store'); self.end_headers(); self.wfile.write(d)
+        self.send_header('Cache-Control', 'no-store')
+        if disp: self.send_header('Content-Disposition', disp)
+        self.end_headers(); self.wfile.write(d)
     def _guard(self, fn):
         try: self._send(200, json.dumps(fn(), allow_nan=False))
         except (ValueError, KeyError, json.JSONDecodeError, FileExistsError, FileNotFoundError) as e: self._send(400, json.dumps(dict(error=str(e))))
@@ -254,6 +256,14 @@ class Handler(BaseHTTPRequestHandler):
             f = DISPATCH.get(q.get('run'))
             if not f or not os.path.exists(f): return self._send(404, json.dumps(dict(error='no report; dispatch first')))
             return self._send(200, open(f, 'rb').read(), 'text/html; charset=utf-8')
+        if u.path == '/api/excel':
+            r = RUNS.get(q.get('run'))
+            if r is None: return self._send(400, json.dumps(dict(error='run the case first')))
+            import tempfile
+            try:
+                with tempfile.TemporaryDirectory() as t: data = open(r.to_excel(os.path.join(t, 'results.xlsx')), 'rb').read()
+            except ImportError as e: return self._send(400, json.dumps(dict(error=str(e))))
+            self._send(200, data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'attachment; filename="open_pcm_expand_results.xlsx"'); return
         routes = {'/api/examples': lambda: dict(examples=example_names(), default='synthetic_4node'),
                   '/api/network': lambda: network(q.get('case')),
                   '/api/siting': lambda: siting(q.get('case'), q.get('tech')),

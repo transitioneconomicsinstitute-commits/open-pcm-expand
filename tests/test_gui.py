@@ -138,3 +138,15 @@ def test_routing_endpoint(server, tmp_path, monkeypatch):
     with pytest.raises(urllib.error.HTTPError) as e: get(server + '/api/routing?case=synthetic_4node&top=x')
     assert e.value.code == 400
     assert b'id="sugt"' in urllib.request.urlopen(server + '/').read()
+
+def test_excel_download(server, tmp_path, monkeypatch):
+    pytest.importorskip('openpyxl')
+    monkeypatch.setenv('HOME', str(tmp_path))
+    r = post(server + '/api/run', dict(case='synthetic_4node', years=[2027]))
+    resp = urllib.request.urlopen(server + '/api/excel?run=' + r['run'])
+    assert 'attachment' in resp.headers['Content-Disposition']
+    f = tmp_path / 'x.xlsx'; f.write_bytes(resp.read())
+    import openpyxl
+    assert openpyxl.load_workbook(f).sheetnames == ['Summary', 'Builds', 'By technology and year', 'Candidates']
+    with pytest.raises(urllib.error.HTTPError) as e: get(server + '/api/excel?run=nope')
+    assert e.value.code == 400
