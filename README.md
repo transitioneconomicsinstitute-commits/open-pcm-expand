@@ -34,6 +34,7 @@ open-pcm-expand new mycase            # copy of the synthetic example to edit (-
 open-pcm-expand check mycase          # prints "ok" or what is wrong with the files
 open-pcm-expand mycase out --year 2027
 open-pcm-expand doctor                 # checks the installation; --json for machine output
+open-pcm-expand runs                   # lists saved runs (date, case, years, total cost, folder); --json for machine output
 open-pcm-expand mycase out --years 2028 2030 2032 --mode rolling --pcm
 ```
 

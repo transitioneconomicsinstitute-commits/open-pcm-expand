@@ -1,7 +1,7 @@
 import os
 """Command line:
   python -m open_pcm_expand CASE_DIR OUT_DIR --year Y | --years Y1 Y2 ... [--mode foresight|rolling] [--basis B] [--pcm]
-  open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y] | export-results CASE_OR_RESULT [--out F.xlsx] | doctor [--json] | compare A B [--csv OUT] | dispatch RESULT [--year Y] [--hours N] | site CASE --tech solar|wind|thermal|bess
+  open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y] | export-results CASE_OR_RESULT [--out F.xlsx] | doctor [--json] | runs [--json] | compare A B [--csv OUT] | dispatch RESULT [--year Y] [--hours N] | site CASE --tech solar|wind|thermal|bess
   python -m open_pcm_expand two-stage STAGE1_CASE STAGE2_CASE OUT_DIR --years1 ... --years2 ... [--pcm-years ...]"""
 import argparse, json, os, shlex, subprocess, sys
 from .export import export_to_pcm
@@ -130,6 +130,16 @@ def _main():
         from .doctor import run_checks, format_checks
         rows=run_checks(); print(json.dumps(rows,indent=2) if A.json else format_checks(rows))
         return 1 if any(r['status']=='FAIL' for r in rows) else 0
+    if len(sys.argv)>1 and sys.argv[1]=='runs':
+        a=argparse.ArgumentParser(prog='open-pcm-expand runs',description='List saved expansion runs (the same runs the GUI lists): date, case, years, total cost, folder.')
+        a.add_argument('--json',action='store_true',help='print the runs as JSON rows'); A=a.parse_args(sys.argv[2:])
+        from .gui import saved_runs
+        rows=saved_runs()
+        if A.json: print(json.dumps(rows,indent=2))
+        elif not rows: print('No saved runs yet. Make one with: open-pcm-expand new mycase, then open-pcm-expand mycase out --year 2027 (or run it in the GUI).')
+        else:
+            for r in rows: print(f"{r['date']}  {r['case']}  years {r['years']}  cost {'n/a' if r['total_cost_musd'] is None else format(r['total_cost_musd'],',.1f')+' MUSD'}  {r['folder']}")
+        return 0
     if len(sys.argv)>1 and sys.argv[1]=='site':
         a=argparse.ArgumentParser(prog='open-pcm-expand site',description='Screening heuristic: rank buses for a new unit.')
         a.add_argument('case'); a.add_argument('--tech',required=True,choices=['solar','wind','thermal','bess']); a.add_argument('--top',type=int,default=10)
