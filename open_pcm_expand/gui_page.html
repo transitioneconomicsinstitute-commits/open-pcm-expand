@@ -51,7 +51,7 @@ function gl(v){$('svg').style.display='none';$('map').style.display='block';cons
  const set=()=>{const S=(id,d)=>map.getSource(id).setData(d);S('lines',NET.lines);S('cand',NET.candidate_lines);S('buses',NET.buses);S('nl',fc(v.l));S('gens',fc(v.g))};
  if(map){set();return}
  const c=NET.buses.features.map(f=>f.geometry.coordinates);const b=c.reduce((a,p)=>[[Math.min(a[0][0],p[0]),Math.min(a[0][1],p[1])],[Math.max(a[1][0],p[0]),Math.max(a[1][1],p[1])]],[[c[0][0],c[0][1]],[c[0][0],c[0][1]]]);
- map=new maplibregl.Map({container:'map',style:{version:8,sources:{o:{type:'raster',tiles:['https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png'],tileSize:256,attribution:'(c) OpenStreetMap, CARTO'}},layers:[{id:'o',type:'raster',source:'o'}]},bounds:b,fitBoundsOptions:{padding:80}});
+ map=new maplibregl.Map({container:'map',style:{version:8,sources:{o:{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,maxzoom:19,attribution:'(c) OpenStreetMap contributors'}},layers:[{id:'o',type:'raster',source:'o'}]},bounds:b,fitBoundsOptions:{padding:80}});
  map.on('error',e=>{if(!mapReady&&e.error&&/Failed|Network/i.test(String(e.error.message))){/* tiles missing: the network still draws on a blank background */}});
  map.on('load',()=>{mapReady=true;const E={type:'FeatureCollection',features:[]};['lines','cand','buses','nl','gens'].forEach(i=>map.addSource(i,{type:'geojson',data:E}));
   map.addLayer({id:'lines',type:'line',source:'lines',paint:{'line-color':'#64748b','line-width':2}});
