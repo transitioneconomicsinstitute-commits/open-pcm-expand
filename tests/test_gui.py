@@ -274,3 +274,9 @@ def test_page_narrow_layout(server):
     n = len(re.findall(r'<table', h))
     wrapped = len(re.findall(r'<div class="tw" tabindex="0" role="region" aria-label="[^"]+"><table', h))
     assert n and n == wrapped
+
+def test_doctor_endpoint_and_button(server):
+    rows = get(server + '/api/doctor')['rows']
+    assert rows and {'status', 'check', 'detail', 'hint'} <= set(rows[0])
+    page = urllib.request.urlopen(server + '/').read().decode()
+    assert 'Check installation' in page and 'Installation check table' in page

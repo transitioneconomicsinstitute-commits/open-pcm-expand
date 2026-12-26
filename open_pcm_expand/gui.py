@@ -364,6 +364,7 @@ class Handler(BaseHTTPRequestHandler):
         routes = {'/api/runs': lambda: list_runs(q.get('case')),
                   '/api/compare': lambda: (lambda t: dict(columns=list(t.columns), rows=t.values.tolist()))(compare_runs(q.get('case'), q.get('a'), q.get('b'))),
                   '/api/examples': lambda: dict(examples=example_names(), default='synthetic_4node'),
+                  '/api/doctor': lambda: dict(rows=__import__('open_pcm_expand.doctor', fromlist=['run_checks']).run_checks()),
                   '/api/check': lambda: dict(problems=case_problems(q.get('case'))),
                   '/api/network': lambda: network(q.get('case')),
                   '/api/siting': lambda: siting(q.get('case'), q.get('tech')),
