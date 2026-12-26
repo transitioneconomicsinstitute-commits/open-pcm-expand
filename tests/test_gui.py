@@ -176,3 +176,15 @@ def test_cost_breakdown_and_sweep(server, tmp_path, monkeypatch):
 
 def test_cases_dir_is_isolated(tmp_path):
     assert gui.CASES_DIR.resolve().is_relative_to(tmp_path.resolve())
+
+def test_check_table_blocks_run(server, tmp_path):
+    import shutil
+    d = tmp_path / 'bad'; shutil.copytree(gui.EXAMPLES / 'synthetic_4node', d)
+    assert get(server + '/api/check?case=synthetic_4node')['problems'] == []
+    f = d / 'candidates_gen.csv'; t = f.read_text().splitlines(); f.write_text('\n'.join([t[0]] + [l.replace('solar', 'sun') for l in t[1:]]) + '\n')
+    pr = get(server + '/api/check?case=' + str(d))['problems']
+    assert pr and set(pr[0]) >= {'file', 'row', 'column', 'problem', 'fix'}
+    with pytest.raises(urllib.error.HTTPError) as e: post(server + '/api/run', dict(case=str(d), years=[2027]))
+    assert e.value.code == 400
+    page = urllib.request.urlopen(server + '/').read().decode()
+    assert 'id="chk" hidden' in page and 'style="display' not in page.split('id="chk"')[1][:40]
