@@ -52,3 +52,44 @@ def test_dispatch_endpoint(server):
     d = post(server + '/api/dispatch', dict(run=r['run'], hours=6))
     assert d['mean_price'] >= 0 and d['load_mwh'] > 0
     assert b'<' in urllib.request.urlopen(server + d['report']).read()
+
+
+@pytest.fixture
+def cases(tmp_path, monkeypatch):
+    monkeypatch.setattr(gui, 'CASES_DIR', tmp_path / 'cases'); return tmp_path / 'cases'
+
+def test_add_candidates_copy_and_delete(server, cases):
+    import pandas as pd
+    bundled = gui.EXAMPLES / 'synthetic_4node'; before = (bundled / 'candidates_gen.csv').read_text()
+    r = post(server + '/api/candidates/add', dict(case='synthetic_4node', kind='gen', node=2, type='solar', max_mw=150, capex_usd_kw=800))
+    assert r['name'] == 'user_gen_1' and r['case'].startswith(str(cases))
+    assert (bundled / 'candidates_gen.csv').read_text() == before
+    l = post(server + '/api/candidates/add', dict(case=r['case'], kind='line', **{'from': 1, 'to': 4}, max_mw=200, cost_usd_mw_km=1000))
+    assert l['case'] == r['case'] and l['length_km'] > 0
+    row = pd.read_csv(cases / 'synthetic_4node' / 'candidates_lines.csv').iloc[-1]
+    assert abs(row.capex_usd_mw - 1000 * l['length_km']) < 1
+    n = get(server + '/api/network?case=' + r['case'])
+    assert n['editable'] and {c['name'] for c in n['candidates']} >= {'user_gen_1', 'user_line_1'}
+    assert get(server + '/api/network?case=synthetic_4node')['editable'] is False
+    post(server + '/api/candidates/delete', dict(case=r['case'], name='user_gen_1'))
+    assert 'user_gen_1' not in {c['name'] for c in get(server + '/api/network?case=' + r['case'])['candidates']}
+    with pytest.raises(urllib.error.HTTPError) as e: post(server + '/api/candidates/delete', dict(case='synthetic_4node', name='new_solar_4'))
+    assert e.value.code == 400
+
+@pytest.mark.parametrize('body', [
+    dict(kind='gen', node=99, type='solar', max_mw=1, capex_usd_kw=1),
+    dict(kind='gen', node=1, type='solar', max_mw=-1, capex_usd_kw=1),
+    dict(kind='gen', node=1, type='solar', max_mw=1, capex_usd_kw=0),
+    dict(kind='gen', node=1, type='coal', max_mw=1, capex_usd_kw=1),
+    dict(kind='line', max_mw=1, cost_usd_mw_km=1, **{'from': 1, 'to': 1}),
+    dict(kind='line', max_mw=1, cost_usd_mw_km=1, **{'from': 1, 'to': 77}),
+    dict(kind='line', max_mw='x', cost_usd_mw_km=1, **{'from': 1, 'to': 2}),
+    dict(kind='other')])
+def test_add_candidate_validation(server, cases, body):
+    with pytest.raises(urllib.error.HTTPError) as e: post(server + '/api/candidates/add', dict(case='synthetic_4node', **body))
+    assert e.value.code == 400 and not cases.exists()
+
+def test_run_uses_added_candidate(server, cases):
+    r = post(server + '/api/candidates/add', dict(case='synthetic_4node', kind='gen', node=2, type='solar', max_mw=100, capex_usd_kw=300))
+    out = post(server + '/api/run', dict(case=r['case'], years=[2027]))
+    assert any(b['name'] == 'user_gen_1' for b in out['builds'])

@@ -6,20 +6,20 @@ body{font:14px system-ui,sans-serif;margin:0;color:#222;display:flex;flex-direct
 header{padding:8px 12px;background:#f3f4f6;border-bottom:1px solid #d1d5db;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 input[type=text]{width:330px}main{flex:1;display:flex;min-height:0}#mapbox{flex:1;position:relative}#map,#svg{position:absolute;inset:0;width:100%;height:100%}
 aside{width:380px;overflow:auto;padding:10px;border-left:1px solid #d1d5db}table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px solid #e5e7eb;padding:2px 4px;text-align:left}
-#msg{color:#b91c1c}.sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:3px}#legend{font-size:12px;margin:6px 0}
+[hidden]{display:none!important}#form{border:1px solid #d1d5db;padding:6px;margin:6px 0;background:#f9fafb}#form label{display:block;margin:3px 0}button.on{background:#fde68a}#msg{color:#b91c1c}.sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:3px}#legend{font-size:12px;margin:6px 0}
 </style></head><body>
 <header><b>open-pcm-expand map</b>
 <label>Case <select id="ex"></select></label><input type="text" id="path" placeholder="or an absolute case folder path">
 <label>Years <input id="years" size="14" placeholder="e.g. 2027 2028 2029"></label>
 <button id="run">Run</button><label>Year <input type="range" id="yr" min="0" max="0" value="0"></label><b id="yrl"></b>
-<button id="exp" disabled>Export to open-pcm</button><button id="dsp" disabled>Dispatch in open-pcm</button><span id="dres"></span><span id="msg"></span></header>
+<button id="exp" disabled>Export to open-pcm</button><button id="dsp" disabled>Dispatch in open-pcm</button><span id="dres"></span><button id="mg">Add candidate generator</button><button id="ml">Add candidate line</button><span id="msg"></span></header>
 <main><div id="mapbox"><div id="map"></div><svg id="svg" style="display:none;background:#f8fafc"></svg></div>
-<aside><div id="legend"></div><div id="sum"></div><h4>MW and capex by technology and year</h4><table id="tech"></table><h4>Builds up to the selected year</h4><table id="tbl"></table><h4>Capex by year (million USD)</h4><svg id="chart" width="350" height="150"></svg></aside></main>
+<aside><div id="form" hidden></div><div id="legend"></div><h4>Candidates</h4><table id="cands"></table><div id="sum"></div><h4>MW and capex by technology and year</h4><table id="tech"></table><h4>Builds up to the selected year</h4><table id="tbl"></table><h4>Capex by year (million USD)</h4><svg id="chart" width="350" height="150"></svg></aside></main>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" onerror="window.NOGL=1"></script>
 <script>
 const COL={solar:'#f59e0b',wind:'#0ea5e9',thermal:'#6b7280',bess:'#8b5cf6',hydro:'#2563eb',line:'#dc2626'};
 const col=t=>COL[t]||'#16a34a',$=i=>document.getElementById(i);
-let PEND=null,NET=null,RES=null,RUN=null,map=null,mapReady=false;
+let MODE=null,PICK=[],PROJ=null,PEND=null,NET=null,RES=null,RUN=null,map=null,mapReady=false;
 const j=async(u,b)=>{const r=await fetch(u,b?{method:'POST',body:JSON.stringify(b)}:{});const d=await r.json();if(!r.ok)throw new Error(d.error);return d};
 const msg=t=>$('msg').textContent=t||'';
 const caseName=()=>$('path').value.trim()||$('ex').value;
@@ -33,7 +33,7 @@ async function exp(){try{const s=await j('/api/export',{run:RUN});msg(`exported 
 const sel=()=>RES?RES.years[+$('yr').value]:null;
 function visible(){const y=sel();if(!RES)return{g:[],l:[],t:[]};const f=x=>x.properties.year<=y;
  return{g:RES.generators.features.filter(f),l:RES.lines.features.filter(f),t:RES.builds.filter(b=>b.year<=y)}}
-function draw(){const y=sel();$('yrl').textContent=y||'';const v=visible();table(v.t);techTable();chart();
+function draw(){candTable();const y=sel();$('yrl').textContent=y||'';const v=visible();table(v.t);techTable();chart();
  if(window.NOGL||!window.maplibregl||!NET.geo)svg(v);else gl(v)}
 function techTable(){if(!RES){$('tech').innerHTML='';return}const y=sel(),r=(RES.by_tech||[]).filter(x=>x.year<=y),f=n=>n.toLocaleString(undefined,{maximumFractionDigits:1});
  $('tech').innerHTML='<tr><th>Year</th><th>Technology</th><th>MW</th><th>Capex $M</th></tr>'+r.map(x=>`<tr><td>${x.year}</td><td>${x.type}</td><td>${f(x.MW)}</td><td>${f(x.capex_musd)}</td></tr>`).join('')+`<tr><th colspan="2">Total to ${y}</th><th>${f(r.reduce((a,x)=>a+x.MW,0))}</th><th>${f(r.reduce((a,x)=>a+x.capex_musd,0))}</th></tr>`}
@@ -49,7 +49,7 @@ function svg(v){$('map').style.display='none';const s=$('svg');s.style.display='
  v.l.forEach(f=>o+=L(f,'stroke="#dc2626" stroke-width="3" stroke-dasharray="7 4"'));
  NET.buses.features.forEach(f=>{const p=P(f.geometry.coordinates);o+=`<rect x="${p[0]-5}" y="${p[1]-5}" width="10" height="10" fill="#111"><title>${f.properties.name}: peak ${f.properties.peak_MW} MW</title></rect><text x="${p[0]+8}" y="${p[1]-8}" font-size="12">${f.properties.name}</text>`});
  v.g.forEach(f=>{const p=P(f.geometry.coordinates);o+=`<circle cx="${p[0]}" cy="${p[1]}" r="${4+Math.sqrt(f.properties.MW)*.5}" fill="${col(f.properties.type)}" fill-opacity=".75"><title>${f.properties.name} ${f.properties.year}: ${f.properties.MW} MW</title></circle>`});
- s.innerHTML=o}
+ s.innerHTML=o;PROJ=P}
 function gl(v){$('svg').style.display='none';$('map').style.display='block';const fc=f=>({type:'FeatureCollection',features:f});
  const set=()=>{const S=(id,d)=>map.getSource(id).setData(d);S('lines',NET.lines);S('cand',NET.candidate_lines);S('buses',NET.buses);S('nl',fc(v.l));S('gens',fc(v.g))};
  PEND=set;if(map){if(mapReady)set();return}
@@ -63,5 +63,20 @@ function gl(v){$('svg').style.display='none';$('map').style.display='block';cons
   map.addLayer({id:'buses',type:'circle',source:'buses',paint:{'circle-radius':6,'circle-color':'#111'}});
   map.addLayer({id:'gens',type:'circle',source:'gens',paint:{'circle-radius':['+',4,['*',.5,['sqrt',['get','MW']]]],'circle-opacity':.75,'circle-color':['match',['get','type'],'solar',COL.solar,'wind',COL.wind,'thermal',COL.thermal,'bess',COL.bess,'hydro',COL.hydro,'#16a34a']}});
   map.on('click','gens',e=>new maplibregl.Popup().setLngLat(e.lngLat).setText(e.features[0].properties.name+' '+e.features[0].properties.MW+' MW').addTo(map));PEND()})}
+function setMode(m){MODE=MODE===m?null:m;PICK=[];$('form').hidden=true;$('mg').classList.toggle('on',MODE==='gen');$('ml').classList.toggle('on',MODE==='line');
+ msg(MODE==='gen'?'click the map: the nearest bus is used':MODE==='line'?'click two buses':'')}
+function nearest(px,py){let best=null,d=1e18;NET.buses.features.forEach(f=>{const c=f.geometry.coordinates,p=(NET.geo&&map&&mapReady&&$('map').style.display!=='none')?(q=>[q.x,q.y])(map.project(c)):(PROJ?PROJ(c):[0,0]);const k=(p[0]-px)**2+(p[1]-py)**2;if(k<d){d=k;best=f}});return best}
+function km(a,b){const R=Math.PI/180,A=a.geometry.coordinates,B=b.geometry.coordinates;if(!NET.geo)return Math.hypot(A[0]-B[0],A[1]-B[1])*1.2;const h=Math.sin((B[1]-A[1])*R/2)**2+Math.cos(A[1]*R)*Math.cos(B[1]*R)*Math.sin((B[0]-A[0])*R/2)**2;return 2*6371*Math.asin(Math.sqrt(h))*1.2}
+function onPick(ev){if(!MODE||!NET)return;const r=ev.currentTarget.getBoundingClientRect(),b=nearest(ev.clientX-r.left,ev.clientY-r.top);if(!b)return;
+ if(MODE==='gen')return genForm(b);PICK.push(b);if(PICK.length===1)return msg('bus '+b.properties.name+' chosen; click the second bus');if(PICK[0]===PICK[1]){PICK=[PICK[0]];return msg('choose a different second bus')}lineForm(PICK[0],PICK[1])}
+function formShow(h,go){const f=$('form');f.innerHTML=h+'<button id="fok">Save</button> <button id="fno">Cancel</button>';f.hidden=false;$('fno').onclick=()=>setMode(MODE);$('fok').onclick=go}
+async function save(b){try{const d=await j('/api/candidates/add',b);$('path').value=d.case;setMode(MODE);await load();msg('saved '+d.name)}catch(e){msg(e.message)}}
+function genForm(b){formShow(`<b>Generator at ${b.properties.name}</b><label>Technology <select id="ft"><option>solar</option><option>wind</option><option>thermal</option><option>bess</option></select></label><label>Max MW <input id="fm" type="number" min="0" value="200"></label><label>Capex USD/kW <input id="fc" type="number" min="0" value="1000"></label>`,
+ ()=>save({case:caseName(),kind:'gen',node:b.properties.id,type:$('ft').value,max_mw:+$('fm').value,capex_usd_kw:+$('fc').value}))}
+function lineForm(a,b){const L=km(a,b);formShow(`<b>Line ${a.properties.name} to ${b.properties.name}</b><br>Length ${L.toFixed(1)} km (straight line x 1.2)<label>Max MW <input id="fm" type="number" min="0" value="300"></label><label>Cost USD per MW-km <input id="fc" type="number" min="0" value="1000"></label>`,
+ ()=>save({case:caseName(),kind:'line',from:a.properties.id,to:b.properties.id,max_mw:+$('fm').value,cost_usd_mw_km:+$('fc').value}))}
+function candTable(){if(!NET)return;$('cands').innerHTML='<tr><th>Name</th><th>Where</th><th>MW</th><th></th></tr>'+NET.candidates.map(c=>`<tr><td>${c.name}</td><td>${c.kind==='gen'?c.type+' @ '+c.node:c.from+'-'+c.to}</td><td>${c.max_mw}</td><td>${NET.editable&&c.name.startsWith('user_')?`<button data-n="${c.name}">Delete</button>`:''}</td></tr>`).join('');
+ $('cands').querySelectorAll('button').forEach(x=>x.onclick=async()=>{try{await j('/api/candidates/delete',{case:caseName(),name:x.dataset.n});await load()}catch(e){msg(e.message)}})}
+$('mg').onclick=()=>setMode('gen');$('ml').onclick=()=>setMode('line');$('mapbox').addEventListener('click',onPick);
 $('run').onclick=run;$('exp').onclick=exp;$('dsp').onclick=dsp;$('yr').oninput=draw;$('ex').onchange=()=>{$('path').value='';load()};$('path').onchange=load;init();
 </script></body></html>
