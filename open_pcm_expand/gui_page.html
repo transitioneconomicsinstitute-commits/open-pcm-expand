@@ -14,18 +14,18 @@ aside{width:380px;overflow:auto;padding:10px;border-left:1px solid #d1d5db}table
 <button id="run">Run</button><label>Year <input type="range" id="yr" min="0" max="0" value="0"></label><b id="yrl"></b>
 <button id="exp" disabled>Export to open-pcm</button><button id="dsp" disabled>Dispatch in open-pcm</button><span id="dres"></span><button id="mg">Add candidate generator</button><button id="ml">Add candidate line</button><span id="msg"></span></header>
 <main><div id="mapbox"><div id="map"></div><svg id="svg" style="display:none;background:#f8fafc"></svg></div>
-<aside><div id="form" hidden></div><h4>Siting</h4><label>Technology <select id="st"><option>solar</option><option>wind</option><option>thermal</option><option>bess</option></select></label><div id="siteb"></div><table id="sitet"></table><div id="legend"></div><h4>Candidates</h4><table id="cands"></table><div id="sum"></div><h4>MW and capex by technology and year</h4><table id="tech"></table><h4>Builds up to the selected year</h4><table id="tbl"></table><h4>Capex by year (million USD)</h4><svg id="chart" width="350" height="150"></svg></aside></main>
+<aside><div id="form" hidden></div><h4>Siting</h4><label>Technology <select id="st"><option>solar</option><option>wind</option><option>thermal</option><option>bess</option></select></label><div id="siteb"></div><table id="sitet"></table><h4>Line suggestions</h4><table id="sugt"></table><div id="legend"></div><h4>Candidates</h4><table id="cands"></table><div id="sum"></div><h4>MW and capex by technology and year</h4><table id="tech"></table><h4>Builds up to the selected year</h4><table id="tbl"></table><h4>Capex by year (million USD)</h4><svg id="chart" width="350" height="150"></svg></aside></main>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" onerror="window.NOGL=1"></script>
 <script>
 const COL={solar:'#f59e0b',wind:'#0ea5e9',thermal:'#6b7280',bess:'#8b5cf6',hydro:'#2563eb',line:'#dc2626'};
 const col=t=>COL[t]||'#16a34a',$=i=>document.getElementById(i);
-let SITE=null,MODE=null,PICK=[],PROJ=null,PEND=null,NET=null,RES=null,RUN=null,map=null,mapReady=false;
+let SUG=[],SITE=null,MODE=null,PICK=[],PROJ=null,PEND=null,NET=null,RES=null,RUN=null,map=null,mapReady=false;
 const j=async(u,b)=>{const r=await fetch(u,b?{method:'POST',body:JSON.stringify(b)}:{});const d=await r.json();if(!r.ok)throw new Error(d.error);return d};
 const msg=t=>$('msg').textContent=t||'';
 const caseName=()=>$('path').value.trim()||$('ex').value;
 async function init(){$('st').onchange=siting;const e=await j('/api/examples');$('ex').innerHTML=e.examples.map(n=>`<option>${n}</option>`).join('');$('ex').value=e.default;
  $('legend').innerHTML=Object.keys(COL).map(t=>`<span class="sw" style="background:${COL[t]}"></span>${t} `).join('')+'<br>circle size = MW; dashed = new line; hollow circle = candidate generator; dotted = candidate line; magenta = added by you';await load()}
-async function load(){try{msg();NET=await j('/api/network?case='+encodeURIComponent(caseName()));SITE=null;RES=null;RUN=null;$('exp').disabled=true;$('dsp').disabled=true;$('yr').max=0;draw();siting()}catch(e){msg(e.message)}}
+async function load(){try{msg();NET=await j('/api/network?case='+encodeURIComponent(caseName()));SITE=null;RES=null;RUN=null;$('exp').disabled=true;$('dsp').disabled=true;$('yr').max=0;SUG=[];draw();siting();routing()}catch(e){msg(e.message)}}
 async function run(){try{msg('running...');const ys=$('years').value.split(/[ ,]+/).filter(Boolean).map(Number);
  RES=await j('/api/run',{case:caseName(),years:ys.length?ys:null});RUN=RES.run;$('yr').max=RES.years.length-1;$('yr').value=RES.years.length-1;$('exp').disabled=false;$('dsp').disabled=false;$('dres').textContent='';msg();$('sum').innerHTML=RES.summary+' Results: <code>'+RES.out.split('/').pop()+'</code> <button id="cp">Copy path</button>';$('cp').onclick=()=>{navigator.clipboard.writeText(RES.out);$('cp').textContent='Copied'};draw()}catch(e){msg(e.message)}}
 async function dsp(){try{msg('dispatching (first 48 hours)...');const s=await j('/api/dispatch',{run:RUN,hours:48});msg();$('dres').innerHTML=` mean price ${s.mean_price.toFixed(2)} USD/MWh, unserved ${s.unserved_mwh.toFixed(1)} MWh <a href="${s.report}" target="_blank">open-pcm report</a>`}catch(e){msg(e.message)}}
@@ -46,20 +46,22 @@ function svg(v){$('map').style.display='none';const s=$('svg');s.style.display='
  const L=(f,st)=>{const a=P(f.geometry.coordinates[0]),b=P(f.geometry.coordinates[1]);return`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" ${st}><title>${f.properties.name}</title></line>`};
  NET.lines.features.forEach(f=>o+=L(f,'stroke="#64748b" stroke-width="2"'));
  NET.candidate_lines.features.forEach(f=>o+=L(f,`stroke="${f.properties.user?'#c026d3':'#6b7280'}" stroke-width="1" stroke-dasharray="1 3"`));
+ sugGeo().features.forEach(f=>o+=L(f,'stroke="#f97316" stroke-width="1.5" stroke-dasharray="5 3"'));
  NET.candidate_gens.features.forEach(f=>{const p=P(f.geometry.coordinates);o+=`<circle cx="${p[0]}" cy="${p[1]}" r="5" fill="none" stroke="${f.properties.user?'#c026d3':col(f.properties.type)}" stroke-width="2"><title>candidate ${f.properties.name}: ${f.properties.max_mw} MW</title></circle>`});
  v.l.forEach(f=>o+=L(f,'stroke="#dc2626" stroke-width="3" stroke-dasharray="7 4"'));
  NET.buses.features.forEach(f=>{const p=P(f.geometry.coordinates);o+=`<rect x="${p[0]-5}" y="${p[1]-5}" width="10" height="10" fill="#111"><title>${f.properties.name}: peak ${f.properties.peak_MW} MW</title></rect><text x="${p[0]+8}" y="${p[1]-8}" font-size="12">${f.properties.name}</text>`});
  v.g.forEach(f=>{const p=P(f.geometry.coordinates);o+=`<circle cx="${p[0]}" cy="${p[1]}" r="${4+Math.sqrt(f.properties.MW)*.5}" fill="${col(f.properties.type)}" fill-opacity=".75"><title>${f.properties.name} ${f.properties.year}: ${f.properties.MW} MW</title></circle>`});
  s.innerHTML=o;PROJ=P}
 function gl(v){$('svg').style.display='none';$('map').style.display='block';const fc=f=>({type:'FeatureCollection',features:f});
- const set=()=>{const S=(id,d)=>map.getSource(id).setData(d);S('lines',NET.lines);S('cand',NET.candidate_lines);S('cg',NET.candidate_gens);S('buses',NET.buses);S('nl',fc(v.l));S('gens',fc(v.g))};
+ const set=()=>{const S=(id,d)=>map.getSource(id).setData(d);S('lines',NET.lines);S('cand',NET.candidate_lines);S('sug',sugGeo());S('cg',NET.candidate_gens);S('buses',NET.buses);S('nl',fc(v.l));S('gens',fc(v.g))};
  PEND=set;if(map){if(mapReady)set();return}
  const c=NET.buses.features.map(f=>f.geometry.coordinates);const b=c.reduce((a,p)=>[[Math.min(a[0][0],p[0]),Math.min(a[0][1],p[1])],[Math.max(a[1][0],p[0]),Math.max(a[1][1],p[1])]],[[c[0][0],c[0][1]],[c[0][0],c[0][1]]]);
  map=new maplibregl.Map({container:'map',style:{version:8,sources:{o:{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,maxzoom:19,attribution:'(c) OpenStreetMap contributors'}},layers:[{id:'o',type:'raster',source:'o'}]},bounds:b,fitBoundsOptions:{padding:80}});
  map.on('error',e=>{if(!mapReady&&e.error&&/Failed|Network/i.test(String(e.error.message))){/* tiles missing: the network still draws on a blank background */}});
- let started=false;const init=()=>{if(started)return;started=true;map.resize();mapReady=true;const E={type:'FeatureCollection',features:[]};['lines','cand','cg','buses','nl','gens'].forEach(i=>map.addSource(i,{type:'geojson',data:E}));
+ let started=false;const init=()=>{if(started)return;started=true;map.resize();mapReady=true;const E={type:'FeatureCollection',features:[]};['lines','cand','sug','cg','buses','nl','gens'].forEach(i=>map.addSource(i,{type:'geojson',data:E}));
   map.addLayer({id:'lines',type:'line',source:'lines',paint:{'line-color':'#64748b','line-width':['interpolate',['linear'],['zoom'],4,1.5,8,2.5,12,4]}});
   map.addLayer({id:'cand',type:'line',source:'cand',paint:{'line-color':['case',['get','user'],'#c026d3','#6b7280'],'line-width':['interpolate',['linear'],['zoom'],4,1.5,8,2.5,12,4],'line-dasharray':[1,2]}});
+  map.addLayer({id:'sug',type:'line',source:'sug',paint:{'line-color':'#f97316','line-width':1.5,'line-dasharray':[3,2]}});
   map.addLayer({id:'cg',type:'circle',source:'cg',paint:{'circle-radius':['interpolate',['linear'],['zoom'],4,6,8,9,12,13],'circle-color':'rgba(255,255,255,0.15)','circle-stroke-width':['interpolate',['linear'],['zoom'],4,2.5,8,3,12,4],'circle-stroke-color':['case',['get','user'],'#c026d3',['match',['get','type'],'solar',COL.solar,'wind',COL.wind,'thermal',COL.thermal,'bess',COL.bess,'#6b7280']]}});
   map.addLayer({id:'nl',type:'line',source:'nl',paint:{'line-color':'#dc2626','line-width':['interpolate',['linear'],['zoom'],4,2.5,8,3.5,12,5],'line-dasharray':[2,1.5]}});
   map.addLayer({id:'buses',type:'circle',source:'buses',paint:{'circle-radius':['interpolate',['linear'],['zoom'],4,4,8,6,12,9],'circle-color':['case',['has','score'],['interpolate',['linear'],['get','score'],0,'#dbeafe',1,'#1e3a8a'],'#111'],'circle-stroke-width':['case',['has','score'],1,0],'circle-stroke-color':'#111'}});
@@ -83,6 +85,11 @@ async function siting(){try{if(!NET)return;const d=await j('/api/siting?case='+e
  NET.buses.features.forEach(f=>{f.properties.score=m[f.properties.id]});draw();
  $('sitet').innerHTML='<tr><th>Bus</th><th>Score</th><th>Why</th></tr>'+d.ranking.slice(0,10).map(r=>`<tr data-b="${r.bus}" style="cursor:pointer"><td><span class="sw" style="background:${ramp(r.score)}"></span>${r.name}</td><td>${r.score.toFixed(2)}</td><td>${Array.isArray(r.reasons)?r.reasons.join('; '):(r.reasons||'')}</td></tr>`).join('');
  $('sitet').querySelectorAll('tr[data-b]').forEach(tr=>tr.onclick=()=>pickSite(+tr.dataset.b))}catch(e){msg(e.message)}}
+const busF=id=>NET.buses.features.find(f=>f.properties.id===id);
+function sugGeo(){return{type:'FeatureCollection',features:SUG.map(r=>({type:'Feature',properties:{name:r.names.join(' to ')},geometry:{type:'LineString',coordinates:[busF(r.from_bus),busF(r.to_bus)].map(b=>b?b.geometry.coordinates:[0,0])}})).filter(f=>f.geometry.coordinates.every(c=>c[0]||c[1]))}}
+async function routing(){try{if(!NET)return;const d=await j('/api/routing?case='+encodeURIComponent(caseName())+'&top=5');SUG=d.suggestions;draw();
+ $('sugt').innerHTML='<tr><th>Line</th><th>km</th><th>Score</th><th>Why</th></tr>'+SUG.map((r,i)=>`<tr data-i="${i}" style="cursor:pointer"><td>${r.names.join(' to ')}</td><td>${r.km}</td><td>${r.score.toFixed(2)}</td><td>${Array.isArray(r.reasons)?r.reasons.join('; '):(r.reasons||'')}</td></tr>`).join('');
+ $('sugt').querySelectorAll('tr[data-i]').forEach(tr=>tr.onclick=()=>{const r=SUG[+tr.dataset.i],a=busF(r.from_bus),b=busF(r.to_bus);if(!a||!b)return;MODE=null;setMode('line');lineForm(a,b);$('fx').value=r.reactance})}catch(e){SUG=[];$('sugt').innerHTML='';msg(e.message)}}
 function pickSite(id){const b=NET.buses.features.find(f=>f.properties.id===id);if(!b)return;if(map&&mapReady&&NET.geo&&$('map').style.display!=='none')map.flyTo({center:b.geometry.coordinates,zoom:Math.max(map.getZoom(),8)});
  MODE=null;setMode('gen');genForm(b);$('ft').value=$('st').value;$('ft').onchange();}
 function candTable(){if(!NET)return;$('cands').innerHTML='<tr><th>Name</th><th>Where</th><th>MW</th><th></th></tr>'+NET.candidates.map(c=>`<tr><td>${c.name}</td><td>${c.kind==='gen'?c.type+' @ '+c.node:c.from+'-'+c.to}</td><td>${c.max_mw}</td><td>${NET.editable&&c.name.startsWith('user_')?`<button data-n="${c.name}">Delete</button>`:''}</td></tr>`).join('');
