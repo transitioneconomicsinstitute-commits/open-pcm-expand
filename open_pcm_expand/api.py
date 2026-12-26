@@ -138,3 +138,32 @@ def sweep(case, tech, scales, years=None, out=None, mode='rolling', basis='deter
                              total_mw=round(sum(b['MW'] for b in r.builds),1),total_capex_musd=round(sum(c),1),total_cost_musd=r.total_cost_musd if r.total_cost_musd is not None else float('nan')))
         finally: shutil.rmtree(tmp,ignore_errors=True)
     return pd.DataFrame(rows,columns=['scale','tech_mw','total_mw','total_capex_musd','total_cost_musd'])
+
+def load_result(x):
+    """An ExpandResult from an ExpandResult or a run folder (builds.csv, case_path.txt, cost.json), as export-results reads it."""
+    if isinstance(x,ExpandResult): return x
+    import pandas as pd
+    d=os.fspath(x); f=os.path.join(d,'builds.csv'); cp=os.path.join(d,'case_path.txt'); cj=os.path.join(d,'cost.json')
+    if not os.path.isfile(f): raise FileNotFoundError(f'{d} has no builds.csv (run open-pcm-expand first)')
+    df=pd.read_csv(f); ys=sorted(int(y) for y in df['year'].unique()) if 'year' in df and len(df) else [0]
+    if os.path.isfile(cj): df.attrs['cost']=json.load(open(cj))
+    return ExpandResult(df,ys,open(cp).read().strip() if os.path.isfile(cp) else None,d)
+
+def compare_plans(results_a, results_b):
+    """Side-by-side table of two expansion results (ExpandResult objects or run folders). Rows: MW built by technology,
+    overnight capex, capital charge (present value), operating cost (fixed O&M plus operations, present value) and total
+    cost, all costs in million USD; columns A, B and 'B minus A'. Cost rows are NaN when a run has no cost.json."""
+    import pandas as pd
+    ra,rb=load_result(results_a),load_result(results_b)
+    def mw(r):
+        m={}
+        for b in r.builds: m[b.get('type')]=m.get(b.get('type'),0)+(b.get('MW',0) or 0)
+        return m
+    ma,mb=mw(ra),mw(rb); nan=float('nan')
+    def cost(r):
+        c=r.cost_breakdown
+        return [r.overnight_capex_musd]+([nan]*3 if c is None else [c['capex'],round(c['fixed_om']+c['operations'],3),c['total']])
+    rows=[(f'MW built: {t}',ma.get(t,0.0),mb.get(t,0.0)) for t in sorted(set(ma)|set(mb),key=str)]
+    rows+=[(n,a,b) for n,a,b in zip(['Overnight capex (million USD)','Capital charge, present value (million USD)','Operating cost, present value (million USD)','Total cost, present value (million USD)'],cost(ra),cost(rb))]
+    t=pd.DataFrame(rows,columns=['item','A','B']); t['B minus A']=(t['B']-t['A']).round(3)
+    return t

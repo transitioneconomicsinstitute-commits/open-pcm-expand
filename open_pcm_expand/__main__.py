@@ -1,6 +1,6 @@
 """Command line:
   python -m open_pcm_expand CASE_DIR OUT_DIR --year Y | --years Y1 Y2 ... [--mode foresight|rolling] [--basis B] [--pcm]
-  open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y] | export-results CASE_OR_RESULT [--out F.xlsx] | dispatch RESULT [--year Y] [--hours N] | site CASE --tech solar|wind|thermal|bess
+  open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y] | export-results CASE_OR_RESULT [--out F.xlsx] | compare A B [--csv OUT] | dispatch RESULT [--year Y] [--hours N] | site CASE --tech solar|wind|thermal|bess
   python -m open_pcm_expand two-stage STAGE1_CASE STAGE2_CASE OUT_DIR --years1 ... --years2 ... [--pcm-years ...]"""
 import argparse, json, os, sys
 from .export import export_to_pcm
@@ -108,6 +108,16 @@ def main():
         if A.prices_from and not os.path.isdir(A.prices_from): a.error(f'results folder not found: {A.prices_from}')
         pr=mean_nodal_prices(A.prices_from) if A.prices_from else None
         for i,r in enumerate(rank_buses(Case(A.case),A.tech,prices=pr)[:A.top],1): print(f"{i}. bus {r['bus']} ({r['name']}) score {r['score']:.2f}: {r['reasons']}")
+        return 0
+    if len(sys.argv)>1 and sys.argv[1]=='compare':
+        a=argparse.ArgumentParser(prog='open-pcm-expand compare',description='Compare two expansion runs side by side (B minus A).')
+        a.add_argument('a',help='results folder A'); a.add_argument('b',help='results folder B'); a.add_argument('--csv',help='also write the table to this CSV file')
+        A=a.parse_args(sys.argv[2:])
+        from .api import compare_plans
+        try: t=compare_plans(A.a,A.b)
+        except FileNotFoundError as e: a.error(str(e))
+        print(t.to_string(index=False))
+        if A.csv: t.to_csv(A.csv,index=False)
         return 0
     if len(sys.argv)>1 and sys.argv[1]=='sweep':
         a=argparse.ArgumentParser(prog='open-pcm-expand sweep',description='Rerun the expansion with the capex of one technology scaled.')
