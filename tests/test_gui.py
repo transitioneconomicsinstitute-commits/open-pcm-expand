@@ -205,3 +205,19 @@ def test_compare_plans_panel(server, tmp_path):
         for path in ('/api/compare?', '/api/compare_csv?'):
             with pytest.raises(urllib.error.HTTPError) as e: get(server + path + q + '&a=dir:r1&b=' + urllib.parse.quote(bad))
             assert e.value.code == 400
+
+def test_run_is_saved(tmp_path):
+    import shutil
+    d = tmp_path / 'mycase'; shutil.copytree(gui.EXAMPLES / 'synthetic_4node', d)
+    r = gui.run_case(dict(case=str(d), years=[2027]))
+    assert r['saved'] and os.path.dirname(r['out']) == str(d.resolve() / 'results')
+    assert os.path.isfile(os.path.join(r['out'], 'builds.csv'))
+    assert any(x['id'].startswith('dir:') for x in gui.list_runs(str(d))['runs'])
+
+def test_bundled_run_saved_under_user_area():
+    before = sorted(os.listdir(gui.EXAMPLES / 'synthetic_4node'))
+    r = gui.run_case(dict(case='synthetic_4node', years=[2027]))
+    assert r['saved'] and os.path.dirname(r['out']) == str(gui.CASES_DIR / 'results' / 'synthetic_4node')
+    assert os.path.isfile(os.path.join(r['out'], 'builds.csv'))
+    assert sorted(os.listdir(gui.EXAMPLES / 'synthetic_4node')) == before
+    assert gui.list_runs('synthetic_4node')['runs'][0]['id'].startswith('dir:')
