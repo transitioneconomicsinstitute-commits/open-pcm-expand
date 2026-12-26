@@ -137,7 +137,13 @@ def main():
         a=argparse.ArgumentParser(prog='open-pcm-expand sweep',description='Rerun the expansion with the capex of one technology scaled.')
         a.add_argument('case'); a.add_argument('--tech',required=True); a.add_argument('--scales',type=float,nargs='+',required=True)
         a.add_argument('--year',type=int); a.add_argument('--years',type=int,nargs='+'); a.add_argument('--out'); a.add_argument('--threads',type=int,default=None)
+        a.add_argument('--skip-check',action='store_true',help='do not validate the case before solving')
         A=a.parse_args(sys.argv[2:])
+        if not A.skip_check and os.path.isdir(A.case):
+            problems=case_problems(A.case)
+            if problems:
+                from open_pcm.validate import format_problems
+                print(format_problems(problems)); print('Nothing was solved. Fix the problems above, or pass --skip-check to run anyway.'); return 1
         from .api import sweep
         try: t=sweep(A.case,A.tech,A.scales,A.years or A.year,A.out,threads=A.threads)
         except (FileNotFoundError,ValueError) as e: a.error(str(e))
