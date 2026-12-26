@@ -224,3 +224,25 @@ def test_bundled_run_saved_under_user_area():
     assert os.path.isfile(os.path.join(r['out'], 'builds.csv'))
     assert sorted(os.listdir(gui.EXAMPLES / 'synthetic_4node')) == before
     assert gui.list_runs('synthetic_4node')['runs'][0]['id'].startswith('dir:')
+
+
+def test_page_accessibility(server):
+    from html.parser import HTMLParser
+    page = urllib.request.urlopen(server + '/').read().decode()
+
+    class P(HTMLParser):
+        def __init__(s):
+            super().__init__(); s.ctl = []; s.wrapped = 0; s.fors = set(); s.live = 0
+        def handle_starttag(s, t, a):
+            a = dict(a)
+            if t == 'label':
+                s.wrapped += 1
+                if a.get('for'): s.fors.add(a['for'])
+            if a.get('aria-live'): s.live += 1
+            if t in ('input', 'select', 'textarea') and a.get('type') != 'hidden':
+                s.ctl.append((a.get('id'), 'aria-label' in a, s.wrapped))
+        def handle_endtag(s, t):
+            if t == 'label': s.wrapped -= 1
+    p = P(); p.feed(page)
+    assert p.ctl and p.live
+    assert [c[0] for c in p.ctl if not (c[1] or c[2] or c[0] in p.fors)] == []
