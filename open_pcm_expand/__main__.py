@@ -21,6 +21,23 @@ def main_two_stage(argv):
               threads=A.threads,mip_gap=A.mip_gap,time_limit=A.time_limit,out=A.out)
     print('done')
 
+def case_problems(case):
+    from open_pcm.case import Case as BaseCase
+    from open_pcm.validate import check_case
+    from .check import check_expand_files
+    try:
+        base=BaseCase(case,validate=False); problems=list(check_case(base))
+        nodes=None
+        try: nodes=set(int(x) for x in base.nodes.node)
+        except Exception: pass
+        problems+=check_expand_files(case,nodes)
+    except Exception as e: problems=[f'case: cannot be read ({e}). Fix: check that the folder holds the open-pcm case files']
+    if not problems:
+        try: Case(case)
+        except Exception as e:
+            problems=list(e.problems) if hasattr(e,'problems') else [f'case: invalid case: {e}. Fix: read the message above and correct that file']
+    return problems
+
 def main_new_check_export(cmd,argv):
     a=argparse.ArgumentParser(prog='open-pcm-expand '+cmd)
     if cmd=='new':
@@ -30,20 +47,8 @@ def main_new_check_export(cmd,argv):
     if cmd=='check':
         a.add_argument('case'); a.add_argument('--json',action='store_true',help='print problems as JSON rows'); A=a.parse_args(argv)
         if not os.path.isdir(A.case): a.error(f'case folder not found: {A.case}')
-        from open_pcm.case import Case as BaseCase
-        from open_pcm.validate import check_case, format_problems, problem_rows
-        from .check import check_expand_files
-        try:
-            base=BaseCase(A.case,validate=False); problems=list(check_case(base))
-            nodes=None
-            try: nodes=set(int(x) for x in base.nodes.node)
-            except Exception: pass
-            problems+=check_expand_files(A.case,nodes)
-        except Exception as e: problems=[f'case: cannot be read ({e}). Fix: check that the folder holds the open-pcm case files']
-        if not problems:
-            try: Case(A.case)
-            except Exception as e:
-                problems=list(e.problems) if hasattr(e,'problems') else [f'case: invalid case: {e}. Fix: read the message above and correct that file']
+        problems=case_problems(A.case)
+        from open_pcm.validate import format_problems, problem_rows
         if A.json: print(json.dumps(problem_rows(problems),indent=2)); return 1 if problems else 0
         if problems: print(format_problems(problems)); return 1
         print('ok'); return 0
@@ -156,8 +161,14 @@ def main():
     a.add_argument('--mode',choices=['foresight','rolling'],default='rolling'); a.add_argument('--basis',default='deterministic')
     a.add_argument('--pcm',action='store_true',help='chronological full-year check of the last year on the chosen builds')
     a.add_argument('--threads',type=int,default=None,help='HiGHS threads (default: all cores)')
+    a.add_argument('--skip-check',action='store_true',help='do not validate the case before solving')
     A=a.parse_args()
     if not os.path.isdir(A.case): a.error(f'case folder not found: {A.case} (try: open-pcm-expand demo out)')
+    if not A.skip_check:
+        problems=case_problems(A.case)
+        if problems:
+            from open_pcm.validate import format_problems
+            print(format_problems(problems)); print('Nothing was solved. Fix the problems above, or pass --skip-check to run anyway.'); return 1
     C=Case(A.case); os.makedirs(A.out,exist_ok=True)
     if A.years is None and A.year is None: a.error('give --year or --years')
     if A.years is None:
