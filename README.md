@@ -4,36 +4,48 @@ OPEN-PCM Expand finds least-cost builds of new generators, 4-hour batteries and 
 
 It is built on [OPEN-PCM](https://github.com/transitioneconomicsinstitute-commits/open-pcm), which supplies the case reader, calendar and LP builder.
 
-## What is in v0.3.0
+## Quick start
 
-Version 0.3.0 adds what a two-stage hydro and transmission study needs. The base features from v0.2.0 follow.
+```
+open-pcm-expand demo out    # one command: expands the bundled synthetic example, writes out/builds.csv
+open-pcm-expand new mycase     # start a case folder; then: open-pcm-expand check mycase
+open-pcm-expand export-to-pcm out pcm_case   # a case open-pcm can dispatch (open-pcm pcm_case OUT --year 2027)
+python -m open_pcm_expand examples/synthetic_4node out --year 2027
+python -m open_pcm_expand examples/synthetic_4node out --years 2028 2030 2032 --mode rolling --pcm
+python -m open_pcm_expand examples/synthetic_4node out --years 2028 2030 2032 --mode foresight --basis stochastic
+```
 
-- **Whole hydro projects:** hydro candidates are binary by default (`binary=1`), so a project is built at its full size or not at all. Candidates sharing a `site` are mutually exclusive, which lets one site carry alternative dam heights. Any generator or line can be made binary with the `binary` column. With binaries the problem becomes a MILP, solved by HiGHS with `mip_gap` and `time_limit` options.
-- **River cascades and reservoirs:** `hydro_sites.csv` and `inflows.csv` add a monthly water balance per site, cyclic over the year. Turbined water and spill from a site flow to its `downstream` site, so an upstream reservoir raises output of every plant below it. Storage at a site exists only once its `reservoir` candidate is built, in proportion to the MW built. Hydro units convert water to energy with `mwh_per_hm3`.
-- **Hydro in the chronological PCM:** `hydro_plan()` solves the water balance on representative days and gives monthly energy per hydro unit. `pcm()` uses that plan, rations each month's energy over the chunks of the month, and carries the energy left from one chunk to the next.
-- **Long horizons:** fixed O&M (`fom_usd_kw_yr`), a `tail` of extra years after the last planning year for end effects, retirements (`retire` on existing generators and branches), and build-rate limits (`max_mw_per_year`).
-- **Fixed and excluded builds:** `fixed_builds` accepts `{name: MW}` or dated builds `{name: [(year, MW), ...]}`. `exclude` removes candidate types from the decision, for example hydro in Stage 2.
-- **Transmission costing:** candidate lines can be costed per km (`km`, `usd_per_km`) instead of per MW. Candidate lines to new buses let the plan connect new hydro sites.
-- **Cross-border trade:** `imports.csv` adds priced imports and exports at a node, with an annual energy cap.
-- **Representative days:** `rep_days(mode='peak_median')` takes the peak and median day of each month, and `extra_days` adds stress days.
-- **Outputs for adequacy checks:** hourly unserved energy and congested line-hours from `pcm()`, and `stress_days()` to pick the days to add back.
-- **Two-stage workflow:** `two_stage()` runs Stage 1 (usually zonal, long horizon, hydro decisions), fixes the chosen hydro projects with their years, runs Stage 2 (usually nodal, shorter horizon, transmission and the rest of the fleet), dispatches chosen years hour by hour, adds stress days and re-solves Stage 2. It reports both plans, the MW gap between them and their discounted costs over the Stage 2 years. Stage 2 cost includes the annuities of the fixed hydro, so the two totals compare like for like.
-- **Reserve shortfall:** a short system now shows priced reserve shortfall (`reserve_shortfall_usd_mwh`, default VOLL) instead of an infeasible solve.
+This writes `out/builds.csv` (`year,name,kind,type,MW[,basis]`). With `--pcm` it also writes `pcm_<year>_{price,gen,use,flows,storage}.csv` for the last year.
 
-From v0.2.0:
+From Python:
+
+```python
+import open_pcm_expand as ge
+case = ge.Case('examples/synthetic_4node')
+b = ge.expand_rolling(case, ge.rolling_years(2028, 2032), ckpt='ckpt')
+res = ge.pcm(case, 2032, ge.cum_builds(b, 2032))
+```
+
+Two-stage run on the synthetic cascade:
+
+```
+python -m open_pcm_expand two-stage examples/cascade_zonal examples/cascade_nodal out_ts \
+    --years1 2032 2037 2042 2052 --years2 2032 2037 2042 2052 --pcm-years 2037 2052 --tail 20 --max-iter 1
+```
+
+```python
+r = ge.two_stage(ge.Case('examples/cascade_zonal'), ge.Case('examples/cascade_nodal'),
+                 years1=[2032, 2037, 2042, 2052, 2062, 2077], years2=[2032, 2037, 2042, 2052],
+                 pcm_years=[2037, 2052], tail=20, out='out_ts')
+r['fixed_hydro']; r['stage2']; r['pcm_summary']; r['gap']; r['cost1']; r['cost2']
+```
+
+This writes `stage1_builds.csv`, `stage2_builds.csv`, `fixed_hydro.csv`, `pcm_summary.csv`, `stage_gap_MW.csv`, `stage_gap_cost.csv` and `pcm_<year>_*.csv`.
 
 
-- **Candidates:** thermal, solar, wind, **4h BESS** (`type=bess`), and transmission lines.
-- **BESS and existing storage:** state of charge, round-trip efficiency (`rte`/`efficiency`, split evenly between charging and discharging), optional explicit `initial_mwh`, VOM, and a cyclic SOC on each representative day. Existing storage can be supplied in `storage.csv` or as `generators.csv` rows with `type=bess`/`storage`. Batteries can offer up and down reserves only if they have the stored energy (up) or the empty energy headroom (down) to hold them for `reserve_duration_h`.
-- **Reserves (optional):** system-wide up and down requirements set as a fraction of load (`reserve_up_frac_load`, `reserve_down_frac_load` in `case.json`). Thermal plants and BESS can supply them.
-- **Multi-year planning:**
-  - `expand()`: perfect foresight in one LP. A build pays discounted annuities from the year it is commissioned to the last planning year. Each planning year's operations are weighted by the discount factors of the calendar years it stands for.
-  - `expand_rolling()`: myopic steps (for example every 2 years). Each step optimises its own year with the earlier builds fixed, using one annuity against one year of operations. Each year is checkpointed to `builds_<year>.csv`, and a rerun resumes from those files.
-- **Scenario-weighted blocks:** `scenarios.csv` lists `basis, name, load_factor, hydro_factor, prob`. Each scenario becomes its own block, weighted by its probability, and builds are shared across scenarios.
-- **Built lines become DC lines:** in later years and in the PCM check, a built candidate line gets a DC power-flow equation. Built MW is treated as parallel circuits of the candidate design, so reactance is `x_pu * max_mw / built_MW`. Unbuilt candidates are transport links during expansion.
-- **Post-build PCM check:** `pcm()` re-runs chronological dispatch on the chosen builds for the full year in chunks (default 168 h plus 24 h look-ahead). It carries BESS SOC and committed thermal MW from one chunk to the next, uses a linear relaxed unit commitment, and writes optional per-chunk checkpoints.
-- **Demand growth:** `growth.csv` (`year, factor`) scales nodal peaks. Without it, the `demand_growth` setting from open-pcm applies.
-- **Threads:** HiGHS uses every core available to the process. Override this with `OPEN_PCM_THREADS` or `--threads`.
+## Features
+
+Generator, 4h battery and line expansion with hydro cascades, reserves, N-1, scenarios and a two-stage workflow. Version history and the full feature notes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## N-1 security
 
@@ -75,44 +87,6 @@ RUN_GUROBI_TESTS=1 python -m pytest -q tests/test_gurobi.py
 pip install -e ../open-pcm
 pip install -e .[test]
 ```
-
-## Quick start
-
-```
-open-pcm-expand demo out    # one command: expands the bundled synthetic example, writes out/builds.csv
-open-pcm-expand new mycase     # start a case folder; then: open-pcm-expand check mycase
-open-pcm-expand export-to-pcm out pcm_case   # a case open-pcm can dispatch (open-pcm pcm_case OUT --year 2027)
-python -m open_pcm_expand examples/synthetic_4node out --year 2027
-python -m open_pcm_expand examples/synthetic_4node out --years 2028 2030 2032 --mode rolling --pcm
-python -m open_pcm_expand examples/synthetic_4node out --years 2028 2030 2032 --mode foresight --basis stochastic
-```
-
-This writes `out/builds.csv` (`year,name,kind,type,MW[,basis]`). With `--pcm` it also writes `pcm_<year>_{price,gen,use,flows,storage}.csv` for the last year.
-
-From Python:
-
-```python
-import open_pcm_expand as ge
-case = ge.Case('examples/synthetic_4node')
-b = ge.expand_rolling(case, ge.rolling_years(2028, 2032), ckpt='ckpt')
-res = ge.pcm(case, 2032, ge.cum_builds(b, 2032))
-```
-
-Two-stage run on the synthetic cascade:
-
-```
-python -m open_pcm_expand two-stage examples/cascade_zonal examples/cascade_nodal out_ts \
-    --years1 2032 2037 2042 2052 --years2 2032 2037 2042 2052 --pcm-years 2037 2052 --tail 20 --max-iter 1
-```
-
-```python
-r = ge.two_stage(ge.Case('examples/cascade_zonal'), ge.Case('examples/cascade_nodal'),
-                 years1=[2032, 2037, 2042, 2052, 2062, 2077], years2=[2032, 2037, 2042, 2052],
-                 pcm_years=[2037, 2052], tail=20, out='out_ts')
-r['fixed_hydro']; r['stage2']; r['pcm_summary']; r['gap']; r['cost1']; r['cost2']
-```
-
-This writes `stage1_builds.csv`, `stage2_builds.csv`, `fixed_hydro.csv`, `pcm_summary.csv`, `stage_gap_MW.csv`, `stage_gap_cost.csv` and `pcm_<year>_*.csv`.
 
 ## Use from Python
 

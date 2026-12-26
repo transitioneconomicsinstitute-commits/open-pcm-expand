@@ -86,7 +86,8 @@ def main():
         y=ys[-1]; r=pcm(C,y,cum_builds(b,y),ckpt=os.path.join(A.out,'pcm_ckpt'),threads=A.threads)
         for k,v in r.items():
             if k!='state': v.to_csv(os.path.join(A.out,f'pcm_{y}_{k}.csv'),index=False)
-    print('done')
+    from .api import format_summary
+    print(format_summary(b.to_dict('records'),A.case)); print(f'results: {A.out}')
 
 if __name__=='__main__':
     sys.exit(main())

@@ -62,16 +62,7 @@ def network(case):
             for r in cl.rename(columns={'from': 'from_'}).itertuples() if int(r.from_) in pos and int(r.to) in pos] if len(cl) else []
     return dict(geo=geo, base_year=cfg.get('base_year'), description=cfg.get('description', ''), buses=_fc(buses), lines=_fc(lines), candidate_lines=_fc(cand))
 
-def _costs(case_path, builds):
-    cg = _read(case_path, 'candidates_gen.csv'); cl = _read(case_path, 'candidates_lines.csv')
-    g = {r.name: r for r in cg.itertuples()}; l = {r.name: r for r in cl.itertuples()}
-    out = []
-    for b in builds:
-        if b['kind'] == 'line' and b['name'] in l: c = b['MW'] * float(l[b['name']].capex_usd_mw)
-        elif b['name'] in g and 'capex_usd_kw' in cg.columns: c = b['MW'] * 1000 * float(g[b['name']].capex_usd_kw)
-        else: c = 0.0
-        out.append(c / 1e6)
-    return out
+def _costs(case_path, builds): return api.build_costs(str(case_path), builds)
 
 def _summary(rows, years):
     if not rows: return f'No builds chosen for {years[0]}-{years[-1]}.'
@@ -101,7 +92,8 @@ def builds_geojson(result):
             ang = 2 * math.pi * k / 6 + 0.5; r = 0.05 * span
             x, y0 = pos[n]; gen.append(_feat(_pt((x + r * math.cos(ang), y0 + r * math.sin(ang))), node=n, **row))
     return dict(years=result.years, builds=rows, generators=_fc(gen), lines=_fc(lines),
-                capex_musd_by_year=[dict(year=y, capex_musd=round(v, 3)) for y, v in sorted(capex.items())], summary=_summary(rows, result.years), out=result.out)
+                capex_musd_by_year=[dict(year=y, capex_musd=round(v, 3)) for y, v in sorted(capex.items())], summary=_summary(rows, result.years), out=result.out,
+                by_tech=api.build_summary(result.builds, str(case))[0], total=api.build_summary(result.builds, str(case))[1])
 
 def run_case(body):
     p = resolve_case(body.get('case'))

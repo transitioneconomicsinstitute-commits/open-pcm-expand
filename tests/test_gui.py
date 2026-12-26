@@ -42,3 +42,7 @@ def test_errors_and_loopback(server):
 def test_summary_matches_table(server):
     r = post(server + '/api/run', dict(case='synthetic_4node', years=[2027]))
     assert r['summary'].startswith(f"{len(r['builds'])} builds") and r['out']
+
+def test_build_summary_totals(server):
+    r = post(server + '/api/run', dict(case='synthetic_4node', years=[2027]))
+    assert r['by_tech'] and abs(sum(x['MW'] for x in r['by_tech']) - r['total']['MW']) < 1
