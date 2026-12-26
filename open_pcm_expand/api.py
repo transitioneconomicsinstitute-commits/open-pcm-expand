@@ -1,5 +1,5 @@
 """Python API: the same expansion calls as the command line, returning a result object."""
-import os, tempfile
+import os, json, tempfile
 from .expand import Case, expand_year, expand, expand_rolling
 from .export import export_to_pcm
 
@@ -7,10 +7,13 @@ class ExpandResult:
     """Outcome of an expansion run: builds (list of dicts), years, case path, out folder (builds.csv and case_path.txt)."""
     def __init__(s, df, years, case, out):
         s.df=df; s.builds=df.to_dict('records'); s.years=list(years); s.case=case; s.out=out
+        c=df.attrs.get('cost'); s.cost_breakdown=None if not c else {k:round(c[k]/1e6,3) for k in ('capex','fixed_om','operations','total')}
+        s.total_cost_musd=None if not c else s.cost_breakdown['total']
     def summary(s):
-        if not s.builds: return f'No builds chosen for {s.years[0]}-{s.years[-1]}.'
+        tc=f' Total system cost {s.total_cost_musd:,.1f} million USD.' if s.total_cost_musd is not None else ''
+        if not s.builds: return f'No builds chosen for {s.years[0]}-{s.years[-1]}.'+tc
         mw=sum(b.get('MW',0) or 0 for b in s.builds)
-        return f"{len(s.builds)} builds, {mw:,.0f} MW, years {s.years[0]}-{s.years[-1]}. Results: {s.out}"
+        return f"{len(s.builds)} builds, {mw:,.0f} MW, years {s.years[0]}-{s.years[-1]}.{tc} Results: {s.out}"
     def to_pcm(s, out):
         """Write an open-pcm case with the builds applied (see export_to_pcm); returns its summary dict."""
         return export_to_pcm(s.out, os.fspath(out), case=s.case)
@@ -30,7 +33,7 @@ class ExpandResult:
             if x.get('kind')=='line' and x['name'] in ln: return f'{ln[x["name"]][0]}-{ln[x["name"]][1]}'
             return gn.get(x['name'])
         bd=pd.DataFrame([dict(year=x.get('year'),name=x.get('name'),technology=x.get('type'),bus=bus_of(x),MW=x.get('MW'),capex_musd=round(c,3)) for x,c in zip(b,cost)])
-        summ=pd.DataFrame([('Years',f"{s.years[0]}-{s.years[-1]}"),('Builds',len(b)),('Total MW',tot['MW']),('Total capex (million USD)',tot['capex_musd']),('Case',s.case or ''),('Results folder',s.out)],columns=['Item','Value'])
+        summ=pd.DataFrame([('Years',f"{s.years[0]}-{s.years[-1]}"),('Builds',len(b)),('Total MW',tot['MW']),('Total capex (million USD)',tot['capex_musd'])]+([('Total system cost (million USD)',s.total_cost_musd)]+[(f'  {k} (million USD)',v) for k,v in s.cost_breakdown.items() if k!='total'] if s.total_cost_musd is not None else [])+[('Case',s.case or ''),('Results folder',s.out)],columns=['Item','Value'])
         by=pd.DataFrame(rows,columns=['year','type','MW','capex_musd']).rename(columns={'type':'technology'})
         cand=[]
         for n,k in (('candidates_gen.csv','generator'),('candidates_lines.csv','line')):
@@ -69,6 +72,7 @@ def run(case, years=None, out=None, mode='rolling', basis='deterministic', threa
     else: b=expand_rolling(C,ys,basis,ckpt=os.path.join(out,'checkpoints'),threads=threads,log=lambda *a,**k:None)
     b.to_csv(os.path.join(out,'builds.csv'),index=False)
     if path: open(os.path.join(out,'case_path.txt'),'w').write(os.path.abspath(path))
+    if b.attrs.get('cost'): json.dump(b.attrs['cost'],open(os.path.join(out,'cost.json'),'w'))
     return ExpandResult(b,ys,path,out)
 
 
@@ -107,7 +111,7 @@ def format_summary(builds, case=None):
 def sweep(case, tech, scales, years=None, out=None, mode='rolling', basis='deterministic', threads=None):
     """Rerun the expansion with candidate capex (candidates_gen.csv capex_usd_kw) of one technology (the type column) scaled.
     Works on a temporary copy of the case; the original is untouched. Returns a pandas table with one row per scale:
-    scale, tech_mw, total_mw, total_capex_musd (capex at the scaled prices). Objective values are not exposed by run, so none is reported."""
+    scale, tech_mw, total_mw, total_capex_musd (capex at the scaled prices), total_cost_musd (optimised system cost; NaN if unavailable)."""
     import shutil, pandas as pd
     path=os.fspath(case)
     if not os.path.isdir(path): raise FileNotFoundError(f'case folder not found: {path}')
@@ -124,6 +128,6 @@ def sweep(case, tech, scales, years=None, out=None, mode='rolling', basis='deter
             r=run(cp,years,os.path.join(out,f'scale_{k:g}'),mode,basis,threads)
             c=build_costs(cp,r.builds)
             rows.append(dict(scale=float(k),tech_mw=round(sum(b['MW'] for b in r.builds if b.get('type')==tech),1),
-                             total_mw=round(sum(b['MW'] for b in r.builds),1),total_capex_musd=round(sum(c),1)))
+                             total_mw=round(sum(b['MW'] for b in r.builds),1),total_capex_musd=round(sum(c),1),total_cost_musd=r.total_cost_musd if r.total_cost_musd is not None else float('nan')))
         finally: shutil.rmtree(tmp,ignore_errors=True)
-    return pd.DataFrame(rows,columns=['scale','tech_mw','total_mw','total_capex_musd'])
+    return pd.DataFrame(rows,columns=['scale','tech_mw','total_mw','total_capex_musd','total_cost_musd'])

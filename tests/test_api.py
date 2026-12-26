@@ -43,3 +43,16 @@ def test_sweep(tmp_path, monkeypatch, capsys):
     from open_pcm_expand.__main__ import main
     monkeypatch.setattr(sys,'argv',['open-pcm-expand','sweep',CASE,'--tech','solar','--scales','1','--year','2027','--out',str(tmp_path/'sw2')])
     assert main()==0 and 'tech_mw' in capsys.readouterr().out
+
+def test_total_cost(tmp_path, monkeypatch):
+    import json, math, pytest
+    monkeypatch.setenv('HOME', str(tmp_path))
+    r=X.run(CASE,2027,tmp_path/'o')
+    assert r.total_cost_musd and r.total_cost_musd>0 and 'Total system cost' in r.summary()
+    b=r.cost_breakdown; assert math.isclose(b['capex']+b['fixed_om']+b['operations'],b['total'],abs_tol=0.01)
+    assert json.load(open(tmp_path/'o'/'cost.json'))['total']>0
+    t=X.sweep(CASE,r.builds[0]['type'] if r.builds else 'solar',[1.0],2027,tmp_path/'s') if r.builds else None
+    if t is not None: assert t['total_cost_musd'].iloc[0]>0
+    r2=X.run(CASE,[2027,2028],tmp_path/'o2'); assert r2.total_cost_musd>0
+    pytest.importorskip('openpyxl'); import pandas as pd
+    s=pd.read_excel(r.to_excel(tmp_path/'a.xlsx'),sheet_name='Summary'); assert 'Total system cost (million USD)' in set(s['Item'])
