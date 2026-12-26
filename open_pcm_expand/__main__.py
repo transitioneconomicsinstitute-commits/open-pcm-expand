@@ -2,7 +2,7 @@
   python -m open_pcm_expand CASE_DIR OUT_DIR --year Y | --years Y1 Y2 ... [--mode foresight|rolling] [--basis B] [--pcm]
   open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y] | export-results CASE_OR_RESULT [--out F.xlsx] | compare A B [--csv OUT] | dispatch RESULT [--year Y] [--hours N] | site CASE --tech solar|wind|thermal|bess
   python -m open_pcm_expand two-stage STAGE1_CASE STAGE2_CASE OUT_DIR --years1 ... --years2 ... [--pcm-years ...]"""
-import argparse, json, os, sys
+import argparse, json, os, shlex, subprocess, sys
 from .export import export_to_pcm
 from . import Case, expand_year, expand, expand_rolling, pcm, cum_builds, two_stage
 
@@ -99,9 +99,13 @@ def new_case(folder,empty=False):
         open(os.path.join(folder,'candidates_gen.csv'),'w').write('name,node,type,capex_usd_kw,life,max_mw,profile,heat_rate,fuel_usd_mmbtu,vom,energy_hours,rte\n')
         open(os.path.join(folder,'candidates_lines.csv'),'w').write('name,from,to,max_mw,x_pu,capex_usd_mw,life\n')
 
+def _quote(path):
+    """Quote a path for the current shell: double quotes on Windows (cmd, PowerShell), shlex.quote elsewhere."""
+    path=str(path)
+    return subprocess.list2cmdline([path]) if sys.platform=='win32' else shlex.quote(path)
+
 def next_steps(folder):
-    import shlex
-    q=shlex.quote(folder)
+    q=_quote(folder)
     return ('\nNext steps:\n'
         f'  Export to Excel:        open-pcm-expand export-results {q}\n'
         f'  Compare with another:   open-pcm-expand compare {q} OTHER_RUN_FOLDER\n'
