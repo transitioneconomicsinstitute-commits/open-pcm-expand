@@ -88,10 +88,13 @@ def main():
     if len(sys.argv)>1 and sys.argv[1]=='site':
         a=argparse.ArgumentParser(prog='open-pcm-expand site',description='Screening heuristic: rank buses for a new unit.')
         a.add_argument('case'); a.add_argument('--tech',required=True,choices=['solar','wind','thermal','bess']); a.add_argument('--top',type=int,default=10)
+        a.add_argument('--prices-from',help='open-pcm results folder; adds a mean nodal price term')
         A=a.parse_args(sys.argv[2:])
         if not os.path.isdir(A.case): a.error(f'case folder not found: {A.case}')
-        from .siting import rank_buses
-        for i,r in enumerate(rank_buses(Case(A.case),A.tech)[:A.top],1): print(f"{i}. bus {r['bus']} ({r['name']}) score {r['score']:.2f}: {r['reasons']}")
+        from .siting import rank_buses, mean_nodal_prices
+        if A.prices_from and not os.path.isdir(A.prices_from): a.error(f'results folder not found: {A.prices_from}')
+        pr=mean_nodal_prices(A.prices_from) if A.prices_from else None
+        for i,r in enumerate(rank_buses(Case(A.case),A.tech,prices=pr)[:A.top],1): print(f"{i}. bus {r['bus']} ({r['name']}) score {r['score']:.2f}: {r['reasons']}")
         return 0
     if len(sys.argv)>1 and sys.argv[1]=='route':
         a=argparse.ArgumentParser(prog='open-pcm-expand route',description='Screening heuristic: suggest new lines between unconnected buses.')
