@@ -113,6 +113,12 @@ def next_steps(folder):
         '                          then: open-pcm PCM_CASE_FOLDER OUT --year Y')
 
 def main():
+    try: return _main()
+    except Exception as e:
+        from .errors import explain_error
+        x=explain_error(e); print(f'error: {x["detail"]}',file=sys.stderr); print(f'Hint: {x["help"]}',file=sys.stderr); return 1
+
+def _main():
     if len(sys.argv)>1 and sys.argv[1]=='gui':
         from .gui import main as gui_main; return gui_main(sys.argv[2:])
     if len(sys.argv)>1 and sys.argv[1] in ('new','check','export-to-pcm','dispatch','export-results'): return main_new_check_export(sys.argv[1],sys.argv[2:])
