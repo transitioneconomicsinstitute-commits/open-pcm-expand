@@ -150,3 +150,25 @@ def test_excel_download(server, tmp_path, monkeypatch):
     assert openpyxl.load_workbook(f).sheetnames == ['Summary', 'Builds', 'By technology and year', 'Candidates']
     with pytest.raises(urllib.error.HTTPError) as e: get(server + '/api/excel?run=nope')
     assert e.value.code == 400
+
+
+def test_cost_breakdown_and_sweep(server, tmp_path, monkeypatch):
+    import time
+    monkeypatch.setenv('HOME', str(tmp_path))
+    r = post(server + '/api/run', dict(case='synthetic_4node', years=[2027]))
+    assert 'cost_breakdown' in r
+    with pytest.raises(urllib.error.HTTPError) as e: post(server + '/api/sweep', dict(case='synthetic_4node', tech='coal', scales=[1]))
+    assert e.value.code == 400
+    gate = threading.Event()
+    import pandas as pd
+    monkeypatch.setattr(gui.api, 'sweep', lambda c, t, s: (gate.wait(10), pd.DataFrame([dict(scale=1.0, tech_mw=1.0, total_mw=2.0, total_capex_musd=3.0, total_cost_musd=float('nan'))]))[1])
+    assert post(server + '/api/sweep', dict(case='synthetic_4node', tech='solar', scales=[1.0]))['state'] == 'running'
+    with pytest.raises(urllib.error.HTTPError) as e: post(server + '/api/sweep', dict(case='synthetic_4node', tech='solar', scales=[1.0]))
+    assert e.value.code == 409
+    assert get(server + '/api/sweep_status')['state'] == 'running'
+    gate.set()
+    for _ in range(50):
+        d = get(server + '/api/sweep_status')
+        if d['state'] != 'running': break
+        time.sleep(0.1)
+    assert d['state'] == 'done' and d['rows'][0]['total_cost_musd'] is None and d['rows'][0]['total_mw'] == 2.0
