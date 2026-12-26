@@ -39,7 +39,7 @@ def make_case(tmp_path, currency='USD', fuels=(), carbon=None, hr=7.0, co2=0.05,
             cg.at[i,'heat_rate']=cand_hr; cg.at[i,'vom']=cand_vom
     if modify_cand is not None: cg=modify_cand(cg)
     cg.to_csv(d/'candidates_gen.csv',index=False)
-    cfg=json.load(open(d/'case.json')); cfg['currency']=currency; json.dump(cfg,open(d/'case.json','w'))
+    cfg=json.load(open(d/'case.json',encoding='utf-8')); cfg['currency']=currency; json.dump(cfg,open(d/'case.json','w',encoding='utf-8'))
     if fuels:
         pd.DataFrame([r for rows in fuels for r in rows]).to_csv(d/'fuel_prices.csv',index=False)
     if carbon:
@@ -167,7 +167,7 @@ def test_solved_marginal_prices_use_the_dated_cost_vector(tmp_path):
         fuel_usd_mmbtu=0,vom=3,fuel='gas',co2_t_per_mmbtu=0.05)]).to_csv(d/'generators.csv',index=False)
     pd.DataFrame(columns=['name','from','to','MVA','x_pu']).to_csv(d/'branches.csv',index=False)
     pd.DataFrame({'hour':np.arange(8760),'load':np.ones(8760)}).to_csv(d/'profiles.csv',index=False)
-    (d/'case.json').write_text(json.dumps({'base_year':2031,'currency':'EUR','require_dated_prices':True}))
+    (d/'case.json').write_text(json.dumps({'base_year':2031,'currency':'EUR','require_dated_prices':True}),encoding='utf-8')
     pd.DataFrame(_fuel_rows(2031,{1:10,2:20},currency='EUR')).to_csv(d/'fuel_prices.csv',index=False)
     pd.DataFrame(_carbon_rows(2031,{1:100,2:200},currency='EUR')).to_csv(d/'carbon_prices.csv',index=False)
     c=P.Case(str(d)); m=E.solve(E.build(c,blocks((2031,np.r_[H_JAN,H_FEB]))))

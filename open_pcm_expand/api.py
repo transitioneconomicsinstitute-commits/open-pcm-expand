@@ -78,8 +78,8 @@ def run(case, years=None, out=None, mode='rolling', basis='deterministic', threa
     elif mode=='foresight': b=expand(C,ys,basis,threads=threads,log=lambda *a,**k:None)
     else: b=expand_rolling(C,ys,basis,ckpt=os.path.join(out,'checkpoints'),threads=threads,log=lambda *a,**k:None)
     b.to_csv(os.path.join(out,'builds.csv'),index=False)
-    if path: open(os.path.join(out,'case_path.txt'),'w').write(os.path.abspath(path))
-    if b.attrs.get('cost'): json.dump(dict(b.attrs['cost'],units='USD (not millions). capex = annualised capital charge (present value of annuities), not overnight capex; fixed_om, operations, total are present values'),open(os.path.join(out,'cost.json'),'w'))
+    if path: open(os.path.join(out,'case_path.txt'),'w',encoding='utf-8').write(os.path.abspath(path))
+    if b.attrs.get('cost'): json.dump(dict(b.attrs['cost'],units='USD (not millions). capex = annualised capital charge (present value of annuities), not overnight capex; fixed_om, operations, total are present values'),open(os.path.join(out,'cost.json'),'w',encoding='utf-8'))
     return ExpandResult(b,ys,path,out)
 
 
@@ -146,8 +146,8 @@ def load_result(x):
     d=os.fspath(x); f=os.path.join(d,'builds.csv'); cp=os.path.join(d,'case_path.txt'); cj=os.path.join(d,'cost.json')
     if not os.path.isfile(f): raise FileNotFoundError(f'{d} has no builds.csv (run open-pcm-expand first)')
     df=pd.read_csv(f); ys=sorted(int(y) for y in df['year'].unique()) if 'year' in df and len(df) else [0]
-    if os.path.isfile(cj): df.attrs['cost']=json.load(open(cj))
-    return ExpandResult(df,ys,open(cp).read().strip() if os.path.isfile(cp) else None,d)
+    if os.path.isfile(cj): df.attrs['cost']=json.load(open(cj,encoding='utf-8'))
+    return ExpandResult(df,ys,open(cp,encoding='utf-8').read().strip() if os.path.isfile(cp) else None,d)
 
 def compare_plans(results_a, results_b):
     """Side-by-side table of two expansion results (ExpandResult objects or run folders). Rows: MW built by technology,

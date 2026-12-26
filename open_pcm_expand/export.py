@@ -14,7 +14,7 @@ def export_to_pcm(result, out, case=None, year=None):
     if case is None:
         rec=os.path.join(rdir,'case_path.txt')
         if not os.path.exists(rec): raise ValueError('base case unknown: pass --case CASE')
-        case=open(rec).read().strip()
+        case=open(rec,encoding='utf-8').read().strip()
     if not os.path.isdir(case): raise FileNotFoundError(f'base case folder not found: {case}')
     if os.path.exists(out) and os.listdir(out): raise FileExistsError(f'{out} already exists and is not empty')
     b=pd.read_csv(bp)
@@ -45,7 +45,7 @@ def export_to_pcm(result, out, case=None, year=None):
         old=pd.read_csv(p) if os.path.exists(p) else pd.DataFrame(columns=cols or list(new.columns))
         pd.concat([old,new],ignore_index=True)[list(old.columns) if len(old.columns) else list(new.columns)].to_csv(p,index=False)
     add('generators.csv',gens); add('branches.csv',br); add('storage.csv',sto)
-    cj=os.path.join(out,'case.json'); c=json.load(open(cj))
+    cj=os.path.join(out,'case.json'); c=json.load(open(cj,encoding='utf-8'))
     c['description']=(c.get('description','')+' Expansion result exported by open-pcm-expand.').strip()
-    json.dump(c,open(cj,'w'),indent=1)
+    json.dump(c,open(cj,'w',encoding='utf-8'),indent=1)
     return dict(generators=len(gens),storage=len(sto),lines=len(br),skipped=skipped)

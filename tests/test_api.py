@@ -20,7 +20,7 @@ def test_format_summary(tmp_path):
     assert 'Overnight capex' in r.summary() or r.total_cost_musd is None
     if r.cost_breakdown:
         assert r.cost_breakdown['overnight_capex']>0
-        import json; assert 'units' in json.load(open(os.path.join(r.out,'cost.json')))
+        import json; assert 'units' in json.load(open(os.path.join(r.out,'cost.json'),encoding='utf-8'))
 
 def test_to_excel_and_cli(tmp_path, monkeypatch):
     import pytest, sys
@@ -54,7 +54,7 @@ def test_total_cost(tmp_path, monkeypatch):
     r=X.run(CASE,2027,tmp_path/'o')
     assert r.total_cost_musd and r.total_cost_musd>0 and 'Total system cost' in r.summary()
     b=r.cost_breakdown; assert math.isclose(b['capex']+b['fixed_om']+b['operations'],b['total'],abs_tol=0.01)
-    assert json.load(open(tmp_path/'o'/'cost.json'))['total']>0
+    assert json.load(open(tmp_path/'o'/'cost.json',encoding='utf-8'))['total']>0
     t=X.sweep(CASE,r.builds[0]['type'] if r.builds else 'solar',[1.0],2027,tmp_path/'s') if r.builds else None
     if t is not None: assert t['total_cost_musd'].iloc[0]>0
     r2=X.run(CASE,[2027,2028],tmp_path/'o2'); assert r2.total_cost_musd>0
