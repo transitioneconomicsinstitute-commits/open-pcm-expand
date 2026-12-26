@@ -1,4 +1,0 @@
-name,node,type,mw,vom,site,mwh_per_hm3,profile,heat_rate,fuel_usd_mmbtu,retire
-hydro_low,2,hydro,60,1,low,70.0,,,,
-hfo_city,1,thermal,50,8,,,,9.5,15.0,2034.0
-diesel_city,1,thermal,30,10,,,,10.5,20.0,2031.0
