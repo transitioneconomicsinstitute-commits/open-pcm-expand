@@ -1,6 +1,6 @@
 """Command line:
   python -m open_pcm_expand CASE_DIR OUT_DIR --year Y | --years Y1 Y2 ... [--mode foresight|rolling] [--basis B] [--pcm]
-  open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y] | dispatch RESULT [--year Y] [--hours N]
+  open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y] | dispatch RESULT [--year Y] [--hours N] | site CASE --tech solar|wind|thermal|bess
   python -m open_pcm_expand two-stage STAGE1_CASE STAGE2_CASE OUT_DIR --years1 ... --years2 ... [--pcm-years ...]"""
 import argparse, os, sys
 from .export import export_to_pcm
@@ -73,6 +73,14 @@ def main():
     if len(sys.argv)>1 and sys.argv[1]=='gui':
         from .gui import main as gui_main; return gui_main(sys.argv[2:])
     if len(sys.argv)>1 and sys.argv[1] in ('new','check','export-to-pcm','dispatch'): return main_new_check_export(sys.argv[1],sys.argv[2:])
+    if len(sys.argv)>1 and sys.argv[1]=='site':
+        a=argparse.ArgumentParser(prog='open-pcm-expand site',description='Screening heuristic: rank buses for a new unit.')
+        a.add_argument('case'); a.add_argument('--tech',required=True,choices=['solar','wind','thermal','bess']); a.add_argument('--top',type=int,default=10)
+        A=a.parse_args(sys.argv[2:])
+        if not os.path.isdir(A.case): a.error(f'case folder not found: {A.case}')
+        from .siting import rank_buses
+        for i,r in enumerate(rank_buses(Case(A.case),A.tech)[:A.top],1): print(f"{i}. bus {r['bus']} ({r['name']}) score {r['score']:.2f}: {r['reasons']}")
+        return 0
     if len(sys.argv)>1 and sys.argv[1]=='two-stage': return main_two_stage(sys.argv[2:])
     if len(sys.argv)>1 and sys.argv[1]=='demo':
         out=sys.argv[2] if len(sys.argv)>2 else 'open_pcm_expand_demo'
