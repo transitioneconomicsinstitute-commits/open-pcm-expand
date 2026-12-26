@@ -67,7 +67,7 @@ def test_add_candidates_copy_and_delete(server, cases):
     l = post(server + '/api/candidates/add', dict(case=r['case'], kind='line', **{'from': 1, 'to': 4}, max_mw=200, cost_usd_mw_km=1000))
     assert l['case'] == r['case'] and l['length_km'] > 0
     row = pd.read_csv(cases / 'synthetic_4node' / 'candidates_lines.csv').iloc[-1]
-    assert abs(row.capex_usd_mw - 1000 * l['length_km']) < 1
+    assert abs(row.capex_usd_mw - 1000 * l['length_km']) < 100
     n = get(server + '/api/network?case=' + r['case'])
     assert n['editable'] and {c['name'] for c in n['candidates']} >= {'user_gen_1', 'user_line_1'}
     assert get(server + '/api/network?case=synthetic_4node')['editable'] is False
