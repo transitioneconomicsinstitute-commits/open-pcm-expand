@@ -265,7 +265,9 @@ def list_runs(case):
     p = resolve_case(case); out = []
     root = results_root(p)
     if root.is_dir(): out += [dict(id='dir:' + d.name, label=d.name) for d in sorted(root.iterdir()) if (d / 'builds.csv').is_file()]
-    with _lock: out += [dict(id='run:' + k, label='this session: ' + k) for k, r in RUNS.items() if r.case and Path(r.case).resolve() == p]
+    saved = {str(d.resolve()) for d in root.iterdir()} if root.is_dir() else set()
+    with _lock: out += [dict(id='run:' + k, label='this session: ' + k) for k, r in RUNS.items()
+                        if r.case and Path(r.case).resolve() == p and not (r.out and str(Path(r.out).resolve()) in saved)]
     return dict(runs=out)
 
 def _run_folder(case, rid):
