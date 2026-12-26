@@ -121,3 +121,11 @@ def test_candidate_fields_and_map_layers(server, cases):
 def test_new_field_validation(server, cases, body):
     with pytest.raises(urllib.error.HTTPError) as e: post(server + '/api/candidates/add', dict(case='synthetic_4node', **body))
     assert e.value.code == 400 and not cases.exists()
+
+def test_siting_endpoint(server, tmp_path, monkeypatch):
+    monkeypatch.setenv('HOME', str(tmp_path))
+    d = get(server + '/api/siting?case=synthetic_4node&tech=solar')
+    assert d['tech'] == 'solar' and len(d['ranking']) == 4 and {'bus', 'name', 'score', 'reasons'} <= set(d['ranking'][0])
+    with pytest.raises(urllib.error.HTTPError) as e: get(server + '/api/siting?case=synthetic_4node&tech=coal')
+    assert e.value.code == 400
+    assert b'id="st"' in urllib.request.urlopen(server + '/').read()
