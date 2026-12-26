@@ -3,7 +3,7 @@ import pytest
 pytest.importorskip('open_pcm')
 from open_pcm_expand import run
 
-CASE = os.path.join(os.path.dirname(__file__), '..', 'examples', 'synthetic_4node')
+CASE = os.path.join(os.path.dirname(__file__), '..', 'open_pcm_expand', 'examples', 'synthetic_4node')
 
 def test_dispatch_api_and_cli(tmp_path):
     r = run(CASE, 2027, out=str(tmp_path / 'res'))
