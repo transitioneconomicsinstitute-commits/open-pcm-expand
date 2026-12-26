@@ -3,7 +3,7 @@ import os, json, tempfile
 from .expand import Case, expand_year, expand, expand_rolling
 from .export import export_to_pcm
 
-CB_LABELS={'capex':'Annualised capital charge','fixed_om':'Fixed O&M','operations':'Operations'}
+CB_LABELS={'capex':'Capital charge (present value)','fixed_om':'Fixed O&M','operations':'Operations'}
 
 class ExpandResult:
     """Outcome of an expansion run: builds (list of dicts), years, case path, out folder (builds.csv and case_path.txt).
