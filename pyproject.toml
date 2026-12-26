@@ -14,11 +14,12 @@ dependencies = ["open-pcm>=0.8.2", "numpy", "pandas"]
 test = ["pytest"]
 [project.scripts]
 open-pcm-expand = "open_pcm_expand.__main__:main"
+open-pcm-expand-gui = "open_pcm_expand.gui:main"
 [tool.setuptools]
 packages = ["open_pcm_expand"]
 
 [tool.setuptools.package-data]
-open_pcm_expand = ["examples/*/*.csv", "examples/*/*.json", "examples/*/*.md"]
+open_pcm_expand = ["gui_page.html", "examples/*/*.csv", "examples/*/*.json", "examples/*/*.md"]
 
 [tool.pytest.ini_options]
 markers = ["slow: full two-stage run with chronological PCM (about a minute)"]

@@ -1,6 +1,6 @@
 """Command line:
   python -m open_pcm_expand CASE_DIR OUT_DIR --year Y | --years Y1 Y2 ... [--mode foresight|rolling] [--basis B] [--pcm]
-  open-pcm-expand new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y]
+  open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y]
   python -m open_pcm_expand two-stage STAGE1_CASE STAGE2_CASE OUT_DIR --years1 ... --years2 ... [--pcm-years ...]"""
 import argparse, os, sys
 from .export import export_to_pcm
@@ -58,6 +58,8 @@ def new_case(folder,empty=False):
         open(os.path.join(folder,'candidates_lines.csv'),'w').write('name,from,to,max_mw,x_pu,capex_usd_mw,life\n')
 
 def main():
+    if len(sys.argv)>1 and sys.argv[1]=='gui':
+        from .gui import main as gui_main; return gui_main(sys.argv[2:])
     if len(sys.argv)>1 and sys.argv[1] in ('new','check','export-to-pcm'): return main_new_check_export(sys.argv[1],sys.argv[2:])
     if len(sys.argv)>1 and sys.argv[1]=='two-stage': return main_two_stage(sys.argv[2:])
     if len(sys.argv)>1 and sys.argv[1]=='demo':

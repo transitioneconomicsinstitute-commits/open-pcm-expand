@@ -1,5 +1,5 @@
-node,name,peak_MW
-1,North,400
-2,East,250
-3,South,600
-4,West,150
+node,name,peak_MW,lat,lon
+1,North,400,2.4,1.0
+2,East,250,1.6,2.4
+3,South,600,0.6,1.6
+4,West,150,1.2,0.2

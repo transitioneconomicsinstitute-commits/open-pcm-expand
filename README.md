@@ -129,6 +129,12 @@ r.to_pcm("plan_case")         # writes a case that open-pcm can run
 
 `run` uses the same expansion calls as the command line. `years` may be one year or a list.
 
+## Map interface
+
+`open-pcm-expand gui` (or `open-pcm-expand-gui`) starts a local page at http://127.0.0.1:8761/ (loopback only, stdlib server, one HTML file). Pick a case folder (default: the bundled example) or paste an absolute path, optionally enter years, and press Run. The map shows buses, existing lines, built generators (sized by MW, coloured by technology) and new lines (dashed). A year slider shows the cumulative builds up to that year, with a builds table and a capex chart beside the map, and an "Export to open-pcm" button writes a case for open-pcm (default folder `~/open_pcm_expand_export/RUN`).
+
+`nodes.csv` takes optional `lat` and `lon` columns (the bundled synthetic example has invented ones). Without them the buses are laid out on a circle and drawn as a plain SVG diagram. MapLibre GL and the light basemap load from a CDN; offline, the page falls back to the same SVG drawing. The page calls `open_pcm_expand.run` and `.to_pcm`.
+
 ## Example data
 
 `examples/synthetic_4node` is a **synthetic** four-node system made by `scripts/make_synthetic_case.py` (seed 42). It includes candidate plants, two 4h BESS candidates, two candidate lines, 4 %/yr demand growth and a three-scenario `stochastic` basis. All the numbers are invented for testing and do not describe any real power system. With these inputs the deterministic rolling plan builds solar, wind, CCGT and both lines but no batteries. The stochastic perfect-foresight plan also adds about 62 MW of 4h BESS at node 4 in 2032.
