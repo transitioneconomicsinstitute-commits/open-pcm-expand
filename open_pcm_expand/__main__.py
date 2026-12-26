@@ -1,7 +1,7 @@
 import os
 """Command line:
   python -m open_pcm_expand CASE_DIR OUT_DIR --year Y | --years Y1 Y2 ... [--mode foresight|rolling] [--basis B] [--pcm]
-  open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y] | export-results CASE_OR_RESULT [--out F.xlsx] | compare A B [--csv OUT] | dispatch RESULT [--year Y] [--hours N] | site CASE --tech solar|wind|thermal|bess
+  open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y] | export-results CASE_OR_RESULT [--out F.xlsx] | doctor [--json] | compare A B [--csv OUT] | dispatch RESULT [--year Y] [--hours N] | site CASE --tech solar|wind|thermal|bess
   python -m open_pcm_expand two-stage STAGE1_CASE STAGE2_CASE OUT_DIR --years1 ... --years2 ... [--pcm-years ...]"""
 import argparse, json, os, shlex, subprocess, sys
 from .export import export_to_pcm
@@ -124,6 +124,12 @@ def _main():
     if len(sys.argv)>1 and sys.argv[1]=='gui':
         from .gui import main as gui_main; return gui_main(sys.argv[2:])
     if len(sys.argv)>1 and sys.argv[1] in ('new','check','export-to-pcm','dispatch','export-results'): return main_new_check_export(sys.argv[1],sys.argv[2:])
+    if len(sys.argv)>1 and sys.argv[1]=='doctor':
+        a=argparse.ArgumentParser(prog='open-pcm-expand doctor',description='Check the installation. Exit 0 if no check FAILs, 1 otherwise.')
+        a.add_argument('--json',action='store_true',help='print the checks as JSON rows'); A=a.parse_args(sys.argv[2:])
+        from .doctor import run_checks, format_checks
+        rows=run_checks(); print(json.dumps(rows,indent=2) if A.json else format_checks(rows))
+        return 1 if any(r['status']=='FAIL' for r in rows) else 0
     if len(sys.argv)>1 and sys.argv[1]=='site':
         a=argparse.ArgumentParser(prog='open-pcm-expand site',description='Screening heuristic: rank buses for a new unit.')
         a.add_argument('case'); a.add_argument('--tech',required=True,choices=['solar','wind','thermal','bess']); a.add_argument('--top',type=int,default=10)
