@@ -6,13 +6,14 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 import pandas as pd
 from . import api
+from . import routing as R
 
 ROOT = Path(__file__).resolve().parent
 EXAMPLES = ROOT / 'examples'
 PAGE = ROOT / 'gui_page.html'
 DEFAULT_HOST, DEFAULT_PORT = '127.0.0.1', 8761
 CASES_DIR = Path.home() / 'open_pcm_expand_cases'   # user copies of cases live here; bundled examples are never edited
-LINE_FACTOR = 1.2      # route length = straight-line km x this
+LINE_FACTOR = R.ROUTE_FACTOR   # route length = straight-line km x this (one constant, in routing.py)
 MIN_MW = 0.01          # builds below this are solver noise
 RUNS = {}              # run id -> api.ExpandResult
 _lock = threading.Lock()
@@ -74,7 +75,7 @@ def network(case):
     return dict(geo=geo, editable=_managed(p), candidates=cands, candidate_gens=_fc(cgf), defaults=dict(gen=GEN_DEFAULTS, line=LINE_DEFAULTS), base_year=cfg.get('base_year'), description=cfg.get('description', ''), buses=_fc(buses), lines=_fc(lines), candidate_lines=_fc(cand))
 
 GEN_DEFAULTS = dict(life={'solar': 25, 'wind': 25, 'thermal': 30, 'bess': 15}, heat_rate=6.5, fuel_usd_mmbtu=6.0, vom=3.0, energy_hours=4.0, rte=0.85)
-LINE_DEFAULTS = dict(life=40, x_pu_per_km=0.0004, x_pu_min=0.01)
+LINE_DEFAULTS = dict(route_factor=R.ROUTE_FACTOR, life=40, x_pu_per_km=0.0004, x_pu_min=0.01)
 
 def _opt(body, key, default, top=None):
     """Optional positive finite number (at most top); the default when absent."""
