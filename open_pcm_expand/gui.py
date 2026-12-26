@@ -1,6 +1,6 @@
 """Local map interface for open-pcm-expand: stdlib HTTP server on 127.0.0.1 and one HTML page (gui_page.html).
 JSON endpoints: /api/examples, /api/network?case=, POST /api/run, /api/builds?run=, POST /api/export."""
-import argparse, json, math, os, sys, threading, uuid, webbrowser
+import argparse, json, math, os, shutil, sys, threading, uuid, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parent
 EXAMPLES = ROOT / 'examples'
 PAGE = ROOT / 'gui_page.html'
 DEFAULT_HOST, DEFAULT_PORT = '127.0.0.1', 8761
+CASES_DIR = Path.home() / 'open_pcm_expand_cases'   # user copies of cases live here; bundled examples are never edited
+LINE_FACTOR = 1.2      # route length = straight-line km x this
 MIN_MW = 0.01          # builds below this are solver noise
 RUNS = {}              # run id -> api.ExpandResult
 _lock = threading.Lock()
@@ -60,7 +62,82 @@ def network(case):
     cl = _read(p, 'candidates_lines.csv')
     cand = [_feat(_ln(pos[int(r.from_)], pos[int(r.to)]), name=str(r.name), max_mw=float(r.max_mw))
             for r in cl.rename(columns={'from': 'from_'}).itertuples() if int(r.from_) in pos and int(r.to) in pos] if len(cl) else []
-    return dict(geo=geo, base_year=cfg.get('base_year'), description=cfg.get('description', ''), buses=_fc(buses), lines=_fc(lines), candidate_lines=_fc(cand))
+    cg = _read(p, 'candidates_gen.csv')
+    cands = [dict(kind='gen', name=str(r.name), node=int(r.node), type=str(r.type), max_mw=float(r.max_mw), cost=float(r.capex_usd_kw)) for r in cg.itertuples()] if len(cg) else []
+    cands += [dict(kind='line', name=str(r.name), **{'from': int(r.from_), 'to': int(r.to)}, max_mw=float(r.max_mw), cost=float(r.capex_usd_mw)) for r in cl.rename(columns={'from': 'from_'}).itertuples()] if len(cl) else []
+    return dict(geo=geo, editable=_managed(p), candidates=cands, base_year=cfg.get('base_year'), description=cfg.get('description', ''), buses=_fc(buses), lines=_fc(lines), candidate_lines=_fc(cand))
+
+def _managed(p):
+    try: Path(p).resolve().relative_to(CASES_DIR.resolve()); return True
+    except ValueError: return False
+
+def _num(body, key, positive=True):
+    v = body.get(key)
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0: raise ValueError(f'{key} must be a finite number above zero')
+    return float(v)
+
+def _editable_case(case):
+    """The case folder to edit: the case itself when it is already under CASES_DIR, else a fresh copy there (never the original)."""
+    p = resolve_case(case)
+    if _managed(p): return p
+    CASES_DIR.mkdir(parents=True, exist_ok=True)
+    dst = CASES_DIR / p.name; k = 1
+    while dst.exists(): k += 1; dst = CASES_DIR / f'{p.name}_{k}'
+    shutil.copytree(p, dst); return dst
+
+def _node_ids(p): return {int(n) for n in _read(p, 'nodes.csv')['node']}
+
+def _save(p, name, df):
+    df.to_csv(p / name, index=False)
+
+def add_candidate(body):
+    """Add a candidate generator or line to the user copy of a case; returns the case path in use."""
+    kind = body.get('kind')
+    if kind not in ('gen', 'line'): raise ValueError('kind must be gen or line')
+    p0 = resolve_case(body.get('case')); ids = _node_ids(p0)
+    def bus(k):
+        v = body.get(k)
+        if isinstance(v, bool) or not isinstance(v, int) or v not in ids: raise ValueError(f'{k} must be an existing bus id')
+        return v
+    if kind == 'gen':
+        node = bus('node'); tech = body.get('type')
+        if tech not in ('solar', 'wind', 'thermal', 'bess'): raise ValueError('type must be solar, wind, thermal or bess')
+        mw = _num(body, 'max_mw'); capex = _num(body, 'capex_usd_kw')
+        row = dict(node=node, type=tech, capex_usd_kw=capex, life={'solar': 25, 'wind': 25, 'thermal': 30, 'bess': 15}[tech], max_mw=mw)
+        if tech in ('solar', 'wind'): row['profile'] = tech
+        elif tech == 'thermal': row.update(heat_rate=6.5, fuel_usd_mmbtu=6.0, vom=3.0)
+        else: row.update(energy_hours=4.0, rte=0.85)
+        fname = 'candidates_gen.csv'
+    else:
+        a, b = bus('from'), bus('to')
+        if a == b: raise ValueError('choose two different buses')
+        mw = _num(body, 'max_mw'); per = _num(body, 'cost_usd_mw_km')
+        pos, geo = bus_positions(_read(p0, 'nodes.csv'))
+        km = line_km(pos[a], pos[b], geo)
+        row = dict(**{'from': a, 'to': b}, max_mw=mw, x_pu=round(max(0.01, 0.0004 * km), 5), capex_usd_mw=round(per * km, 2), life=40)
+        fname = 'candidates_lines.csv'
+    p = _editable_case(body.get('case'))
+    df = _read(p, fname)
+    n = 1 + max([int(str(x).rsplit('_', 1)[-1]) for x in df['name'] if str(x).startswith('user_') and str(x).rsplit('_', 1)[-1].isdigit()] or [0]) if len(df) else 1
+    row = dict(name=f"user_{'gen' if kind == 'gen' else 'line'}_{n}", **row)
+    _save(p, fname, pd.concat([df, pd.DataFrame([row])], ignore_index=True))
+    return dict(case=str(p), name=row['name'], length_km=round(km, 1) if kind == 'line' else None)
+
+def delete_candidate(body):
+    p = resolve_case(body.get('case'))
+    if not _managed(p): raise ValueError('only candidates in your own copy can be deleted')
+    for fname in ('candidates_gen.csv', 'candidates_lines.csv'):
+        df = _read(p, fname)
+        if len(df) and body.get('name') in set(df['name'].astype(str)):
+            _save(p, fname, df[df['name'].astype(str) != body['name']]); return dict(case=str(p))
+    raise ValueError('no such candidate')
+
+def line_km(a, b, geo):
+    """Straight-line km (haversine on lon/lat, else unit-scale distance as km) times LINE_FACTOR."""
+    if not geo: return math.dist(a, b) * LINE_FACTOR
+    la1, la2 = math.radians(a[1]), math.radians(b[1]); dl = math.radians(b[0] - a[0]); dp = la2 - la1
+    h = math.sin(dp / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin(dl / 2) ** 2
+    return 2 * 6371.0 * math.asin(math.sqrt(h)) * LINE_FACTOR
 
 def _costs(case_path, builds): return api.build_costs(str(case_path), builds)
 
@@ -152,7 +229,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path)
         def body(): return json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
-        routes = {'/api/run': run_case, '/api/export': export_run, '/api/dispatch': dispatch_run}
+        routes = {'/api/run': run_case, '/api/export': export_run, '/api/dispatch': dispatch_run,
+                  '/api/candidates/add': add_candidate, '/api/candidates/delete': delete_candidate}
         if u.path in routes: return self._guard(lambda: routes[u.path](body()))
         self._send(404, json.dumps(dict(error='not found')))
 
