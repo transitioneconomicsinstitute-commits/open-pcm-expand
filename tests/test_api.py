@@ -1,6 +1,6 @@
 import os
 import open_pcm_expand as X
-CASE=os.path.join(os.path.dirname(__file__),'..','examples','synthetic_4node')
+CASE=os.path.join(os.path.dirname(__file__),'..','open_pcm_expand','examples','synthetic_4node')
 
 def test_run_and_export(tmp_path):
     r=X.run(CASE,2027,tmp_path/'o')

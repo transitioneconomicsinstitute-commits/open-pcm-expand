@@ -1,7 +1,7 @@
 import os, subprocess, sys, pandas as pd, pytest
 import open_pcm_expand as P
 from open_pcm_expand.export import export_to_pcm
-CASE=os.path.join(os.path.dirname(__file__),'..','examples','synthetic_4node')
+CASE=os.path.join(os.path.dirname(__file__),'..','open_pcm_expand','examples','synthetic_4node')
 
 def cli(*a): return subprocess.run([sys.executable,'-m','open_pcm_expand',*a],capture_output=True,text=True)
 

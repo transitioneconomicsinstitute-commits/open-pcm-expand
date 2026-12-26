@@ -4,7 +4,7 @@ import os, json, numpy as np, pandas as pd, shutil, subprocess, sys
 root=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..')
 disp=os.path.join(root,'..','open-pcm','scripts','make_synthetic_case.py')
 # Prefer sibling path used after install layout; else generate locally
-O=os.path.join(root,'examples','synthetic_4node'); os.makedirs(O,exist_ok=True)
+O=os.path.join(root,'open_pcm_expand','examples','synthetic_4node'); os.makedirs(O,exist_ok=True)
 rng=np.random.default_rng(42); h=np.arange(8760); hod=h%24; doy=h//24
 load=0.65+0.2*np.sin((hod-8)/24*2*np.pi).clip(0)+0.1*np.sin((hod-19)/24*2*np.pi).clip(0)+0.05*np.cos((doy-200)/365*2*np.pi)
 load=load*(1+0.02*rng.standard_normal(8760)); load/=load.max()

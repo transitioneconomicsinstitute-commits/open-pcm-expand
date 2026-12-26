@@ -3,7 +3,7 @@ import os, shutil, numpy as np, pandas as pd, pytest
 import open_pcm_expand as P
 from open_pcm_expand import engine as E
 from open_pcm_expand.expand import _budget
-EX=os.path.join(os.path.dirname(__file__),'..','examples')
+EX=os.path.join(os.path.dirname(__file__),'..','open_pcm_expand','examples')
 ZON=os.path.join(EX,'cascade_zonal'); NOD=os.path.join(EX,'cascade_nodal')
 Q=lambda s:None
 

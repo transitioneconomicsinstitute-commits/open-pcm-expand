@@ -5,7 +5,7 @@ from open_pcm.n1_sens import ptdf, bridges, lodf
 from open_pcm.n1_lp import branch_flows
 
 X=importlib.import_module('open_pcm_expand.expand')
-CASE=os.path.join(os.path.dirname(__file__),'..','examples','synthetic_4node')
+CASE=os.path.join(os.path.dirname(__file__),'..','open_pcm_expand','examples','synthetic_4node')
 FULL={'mode':'preventive','contingencies':'full'}
 
 def _case(n1=None):
