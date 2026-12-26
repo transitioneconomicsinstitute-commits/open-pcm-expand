@@ -47,7 +47,7 @@ def test_readme_site_and_route(work):
 
 
 def test_readme_still_shows_commands():
-    t = (ROOT / 'README.md').read_text()
+    t = (ROOT / 'README.md').read_text(encoding='utf-8')
     for c in ('open-pcm-expand check mycase', 'open-pcm-expand mycase out --year 2027',
               'open-pcm-expand compare outA outB --csv diff.csv',
               'open-pcm-expand site --tech solar mycase --top 3', 'open-pcm-expand route mycase --top 3',

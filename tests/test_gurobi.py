@@ -78,7 +78,7 @@ def _hvdc_case(root):
                   dict(name='local',node=2,type='thermal',mw=500,heat_rate=0,fuel_usd_mmbtu=0,vom=50)]).to_csv(p/'generators.csv',index=False)
     pd.DataFrame([dict(name='b',**{'from':1,'to':2},MVA=200,x_pu=0.1,loss_pct=2.0,link_type='dc')]).to_csv(p/'branches.csv',index=False)
     pd.DataFrame(dict(hour=np.arange(8760),load=np.ones(8760))).to_csv(p/'profiles.csv',index=False)
-    (p/'case.json').write_text('{"base_year":2026,"discount_rate":0.08,"voll_usd_mwh":1000,"line_loss_frac":0}')
+    (p/'case.json').write_text('{"base_year":2026,"discount_rate":0.08,"voll_usd_mwh":1000,"line_loss_frac":0}',encoding='utf-8')
     return P.Case(str(p))
 
 def test_parity_tiny_hvdc_objective_and_flow_against_highs(tmp_path,monkeypatch):

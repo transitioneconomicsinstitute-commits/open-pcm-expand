@@ -15,4 +15,4 @@ def test_expansion_builds(case):
 
 def test_case_files_are_synthetic():
     import json
-    assert 'SYNTHETIC' in json.load(open(os.path.join(CASE,'case.json')))['description']
+    assert 'SYNTHETIC' in json.load(open(os.path.join(CASE,'case.json'),encoding='utf-8'))['description']

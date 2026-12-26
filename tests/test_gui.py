@@ -23,7 +23,7 @@ def test_page_and_network(server):
 def test_auto_layout(tmp_path):
     import shutil
     d = tmp_path / 'c'; shutil.copytree(gui.EXAMPLES / 'synthetic_4node', d)
-    (d / 'nodes.csv').write_text('node,name,peak_MW\n1,A,1\n2,B,1\n3,C,1\n4,D,1\n')
+    (d / 'nodes.csv').write_text('node,name,peak_MW\n1,A,1\n2,B,1\n3,C,1\n4,D,1\n',encoding='utf-8')
     assert gui.network(str(d))['geo'] is False
 
 def test_run_builds_export(server, tmp_path):
@@ -60,10 +60,10 @@ def cases(tmp_path, monkeypatch):
 
 def test_add_candidates_copy_and_delete(server, cases):
     import pandas as pd
-    bundled = gui.EXAMPLES / 'synthetic_4node'; before = (bundled / 'candidates_gen.csv').read_text()
+    bundled = gui.EXAMPLES / 'synthetic_4node'; before = (bundled / 'candidates_gen.csv').read_text(encoding='utf-8')
     r = post(server + '/api/candidates/add', dict(case='synthetic_4node', kind='gen', node=2, type='solar', max_mw=150, capex_usd_kw=800))
     assert r['name'] == 'user_gen_1' and r['case'].startswith(str(cases))
-    assert (bundled / 'candidates_gen.csv').read_text() == before
+    assert (bundled / 'candidates_gen.csv').read_text(encoding='utf-8') == before
     l = post(server + '/api/candidates/add', dict(case=r['case'], kind='line', **{'from': 1, 'to': 4}, max_mw=200, cost_usd_mw_km=1000))
     assert l['case'] == r['case'] and l['length_km'] > 0
     row = pd.read_csv(cases / 'synthetic_4node' / 'candidates_lines.csv').iloc[-1]
@@ -181,7 +181,7 @@ def test_check_table_blocks_run(server, tmp_path):
     import shutil
     d = tmp_path / 'bad'; shutil.copytree(gui.EXAMPLES / 'synthetic_4node', d)
     assert get(server + '/api/check?case=synthetic_4node')['problems'] == []
-    f = d / 'candidates_gen.csv'; t = f.read_text().splitlines(); f.write_text('\n'.join([t[0]] + [l.replace('solar', 'sun') for l in t[1:]]) + '\n')
+    f = d / 'candidates_gen.csv'; t = f.read_text(encoding='utf-8').splitlines(); f.write_text('\n'.join([t[0]] + [l.replace('solar', 'sun') for l in t[1:]]) + '\n',encoding='utf-8')
     pr = get(server + '/api/check?case=' + str(d))['problems']
     assert pr and set(pr[0]) >= {'file', 'row', 'column', 'problem', 'fix'}
     with pytest.raises(urllib.error.HTTPError) as e: post(server + '/api/run', dict(case=str(d), years=[2027]))
@@ -197,7 +197,7 @@ def test_compare_plans_panel(server, tmp_path):
     d = tmp_path / 'c'; shutil.copytree(gui.EXAMPLES / 'synthetic_4node', d)
     for n, mw in (('r1', 10), ('r2', 25)):
         (d / 'results' / n).mkdir(parents=True)
-        (d / 'results' / n / 'builds.csv').write_text(f'year,kind,name,type,node,MW\n2027,gen,g,solar,1,{mw}\n')
+        (d / 'results' / n / 'builds.csv').write_text(f'year,kind,name,type,node,MW\n2027,gen,g,solar,1,{mw}\n',encoding='utf-8')
     q = 'case=' + urllib.parse.quote(str(d))
     assert [r['id'] for r in get(server + '/api/runs?' + q)['runs']] == ['dir:r1', 'dir:r2']
     t = get(server + '/api/compare?' + q + '&a=dir:r1&b=dir:r2')
@@ -256,3 +256,12 @@ def test_page_has_run_elapsed_status(server):
     page = urllib.request.urlopen(server + '/').read().decode()
     assert 'id="msg" aria-live="polite"' in page
     assert "'Running, '" in page and 'elapsed' in page and "$('run').disabled=true" in page
+
+def test_non_ascii_case_round_trip(tmp_path):
+    import shutil
+    d = tmp_path / 'c'; shutil.copytree(gui.EXAMPLES / 'synthetic_4node', d)
+    (d / 'nodes.csv').write_text('node,name,peak_MW\n1,Zürich–Ost,1\n2,B,1\n3,C,1\n4,D,1\n', encoding='utf-8')
+    cfg = json.loads((d / 'case.json').read_text(encoding='utf-8')); cfg['description'] = 'Zürich–Ost test'
+    (d / 'case.json').write_text(json.dumps(cfg, ensure_ascii=False), encoding='utf-8')
+    names = [f['properties']['name'] for f in gui.network(str(d))['buses']['features']]
+    assert 'Zürich–Ost' in names
