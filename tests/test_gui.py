@@ -172,3 +172,7 @@ def test_cost_breakdown_and_sweep(server, tmp_path, monkeypatch):
         if d['state'] != 'running': break
         time.sleep(0.1)
     assert d['state'] == 'done' and d['rows'][0]['total_cost_musd'] is None and d['rows'][0]['total_mw'] == 2.0
+
+
+def test_cases_dir_is_isolated(tmp_path):
+    assert gui.CASES_DIR.resolve().is_relative_to(tmp_path.resolve())
