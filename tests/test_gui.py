@@ -38,3 +38,7 @@ def test_errors_and_loopback(server):
     with pytest.raises(urllib.error.HTTPError) as e: get(server + '/api/network?case=nope')
     assert e.value.code == 400
     with pytest.raises(ValueError): gui.make_server('0.0.0.0')
+
+def test_summary_matches_table(server):
+    r = post(server + '/api/run', dict(case='synthetic_4node', years=[2027]))
+    assert r['summary'].startswith(f"{len(r['builds'])} builds") and r['out']
