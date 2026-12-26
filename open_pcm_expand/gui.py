@@ -65,7 +65,23 @@ def network(case):
     cg = _read(p, 'candidates_gen.csv')
     cands = [dict(kind='gen', name=str(r.name), node=int(r.node), type=str(r.type), max_mw=float(r.max_mw), cost=float(r.capex_usd_kw)) for r in cg.itertuples()] if len(cg) else []
     cands += [dict(kind='line', name=str(r.name), **{'from': int(r.from_), 'to': int(r.to)}, max_mw=float(r.max_mw), cost=float(r.capex_usd_mw)) for r in cl.rename(columns={'from': 'from_'}).itertuples()] if len(cl) else []
-    return dict(geo=geo, editable=_managed(p), candidates=cands, base_year=cfg.get('base_year'), description=cfg.get('description', ''), buses=_fc(buses), lines=_fc(lines), candidate_lines=_fc(cand))
+    off = lambda xy, k: [xy[0] + (0.012 if geo else 0.03) * (1 + k), xy[1] + (0.012 if geo else 0.03) * (1 + k)]
+    seen = {}; cgf = []
+    for r in (cg.itertuples() if len(cg) else []):
+        k = seen[int(r.node)] = seen.get(int(r.node), -1) + 1
+        if int(r.node) in pos: cgf.append(_feat(_pt(off(pos[int(r.node)], k)), name=str(r.name), type=str(r.type), max_mw=float(r.max_mw), user=str(r.name).startswith('user_')))
+    for f in cand: f['properties']['user'] = f['properties']['name'].startswith('user_')
+    return dict(geo=geo, editable=_managed(p), candidates=cands, candidate_gens=_fc(cgf), defaults=dict(gen=GEN_DEFAULTS, line=LINE_DEFAULTS), base_year=cfg.get('base_year'), description=cfg.get('description', ''), buses=_fc(buses), lines=_fc(lines), candidate_lines=_fc(cand))
+
+GEN_DEFAULTS = dict(life={'solar': 25, 'wind': 25, 'thermal': 30, 'bess': 15}, heat_rate=6.5, fuel_usd_mmbtu=6.0, vom=3.0, energy_hours=4.0, rte=0.85)
+LINE_DEFAULTS = dict(life=40, x_pu_per_km=0.0004, x_pu_min=0.01)
+
+def _opt(body, key, default, top=None):
+    """Optional positive finite number (at most top); the default when absent."""
+    if body.get(key) is None: return default
+    v = _num(body, key)
+    if top is not None and v > top: raise ValueError(f'{key} must be at most {top}')
+    return v
 
 def _managed(p):
     try: Path(p).resolve().relative_to(CASES_DIR.resolve()); return True
@@ -103,10 +119,10 @@ def add_candidate(body):
         node = bus('node'); tech = body.get('type')
         if tech not in ('solar', 'wind', 'thermal', 'bess'): raise ValueError('type must be solar, wind, thermal or bess')
         mw = _num(body, 'max_mw'); capex = _num(body, 'capex_usd_kw')
-        row = dict(node=node, type=tech, capex_usd_kw=capex, life={'solar': 25, 'wind': 25, 'thermal': 30, 'bess': 15}[tech], max_mw=mw)
+        row = dict(node=node, type=tech, capex_usd_kw=capex, life=_opt(body, 'life', GEN_DEFAULTS['life'][tech]), max_mw=mw)
         if tech in ('solar', 'wind'): row['profile'] = tech
-        elif tech == 'thermal': row.update(heat_rate=6.5, fuel_usd_mmbtu=6.0, vom=3.0)
-        else: row.update(energy_hours=4.0, rte=0.85)
+        elif tech == 'thermal': row.update(heat_rate=_opt(body, 'heat_rate', 6.5), fuel_usd_mmbtu=_opt(body, 'fuel_usd_mmbtu', 6.0), vom=_opt(body, 'vom', 3.0))
+        else: row.update(energy_hours=_opt(body, 'energy_hours', 4.0), rte=_opt(body, 'rte', 0.85, 1.0))
         fname = 'candidates_gen.csv'
     else:
         a, b = bus('from'), bus('to')
@@ -114,7 +130,7 @@ def add_candidate(body):
         mw = _num(body, 'max_mw'); per = _num(body, 'cost_usd_mw_km')
         pos, geo = bus_positions(_read(p0, 'nodes.csv'))
         km = line_km(pos[a], pos[b], geo)
-        row = dict(**{'from': a, 'to': b}, max_mw=mw, x_pu=round(max(0.01, 0.0004 * km), 5), capex_usd_mw=round(per * km, 2), life=40)
+        row = dict(**{'from': a, 'to': b}, max_mw=mw, x_pu=round(_opt(body, 'x_pu', max(LINE_DEFAULTS['x_pu_min'], LINE_DEFAULTS['x_pu_per_km'] * km)), 5), capex_usd_mw=round(per * km, 2), life=_opt(body, 'life', 40))
         fname = 'candidates_lines.csv'
     p = _editable_case(body.get('case'))
     df = _read(p, fname)
