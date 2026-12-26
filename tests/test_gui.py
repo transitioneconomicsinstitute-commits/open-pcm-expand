@@ -46,3 +46,9 @@ def test_summary_matches_table(server):
 def test_build_summary_totals(server):
     r = post(server + '/api/run', dict(case='synthetic_4node', years=[2027]))
     assert r['by_tech'] and abs(sum(x['MW'] for x in r['by_tech']) - r['total']['MW']) < 1
+
+def test_dispatch_endpoint(server):
+    r = post(server + '/api/run', dict(case='synthetic_4node', years=[2027]))
+    d = post(server + '/api/dispatch', dict(run=r['run'], hours=6))
+    assert d['mean_price'] >= 0 and d['load_mwh'] > 0
+    assert b'<' in urllib.request.urlopen(server + d['report']).read()
