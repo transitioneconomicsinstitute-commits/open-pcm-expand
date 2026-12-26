@@ -244,6 +244,29 @@ def export_run(body):
     if not os.path.isabs(out): raise ValueError('give an absolute output folder')
     s = r.to_pcm(out); s['out'] = out; return s
 
+def list_runs(case):
+    """Saved runs of a case: folders with builds.csv under <case>/results, plus this session's runs of the case. id -> label."""
+    p = resolve_case(case); out = []
+    root = p / 'results'
+    if root.is_dir(): out += [dict(id='dir:' + d.name, label=d.name) for d in sorted(root.iterdir()) if (d / 'builds.csv').is_file()]
+    with _lock: out += [dict(id='run:' + k, label='this session: ' + k) for k, r in RUNS.items() if r.case and Path(r.case).resolve() == p]
+    return dict(runs=out)
+
+def _run_folder(case, rid):
+    """Folder of a run id. A dir: id is a name under <case>/results and must stay inside it (ValueError if it escapes)."""
+    kind, _, name = str(rid or '').partition(':')
+    if kind == 'run' and name in RUNS: return RUNS[name].out
+    if kind != 'dir' or not name: raise ValueError('choose two runs')
+    root = (resolve_case(case) / 'results').resolve()
+    try: d = (root / name).resolve(); d.relative_to(root)
+    except (ValueError, OSError): raise ValueError('run folder is outside the results folder')
+    if d == root or not (d / 'builds.csv').is_file(): raise ValueError('no such saved run')
+    return str(d)
+
+def compare_runs(case, a, b):
+    t = api.compare_plans(_run_folder(case, a), _run_folder(case, b))
+    return t.astype(object).where(t.notna(), None)
+
 SWEEP = dict(state='idle')   # capex sweep: one at a time, run in a background thread
 
 def _sweep_worker(case, tech, scales):
@@ -309,10 +332,16 @@ class Handler(BaseHTTPRequestHandler):
                 with tempfile.TemporaryDirectory() as t: data = open(r.to_excel(os.path.join(t, 'results.xlsx')), 'rb').read()
             except ImportError as e: return self._send(400, json.dumps(dict(error=str(e))))
             self._send(200, data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'attachment; filename="open_pcm_expand_results.xlsx"'); return
+        if u.path == '/api/compare_csv':
+            try: t = compare_runs(q.get('case'), q.get('a'), q.get('b'))
+            except (ValueError, KeyError, FileNotFoundError) as e: return self._send(400, json.dumps(dict(error=str(e))))
+            return self._send(200, t.to_csv(index=False), 'text/csv; charset=utf-8', 'attachment; filename="compare_plans.csv"')
         if u.path == '/api/sweep_status':
             with _lock: d = dict(SWEEP)
             return self._send(200, json.dumps(d, allow_nan=False))
-        routes = {'/api/examples': lambda: dict(examples=example_names(), default='synthetic_4node'),
+        routes = {'/api/runs': lambda: list_runs(q.get('case')),
+                  '/api/compare': lambda: (lambda t: dict(columns=list(t.columns), rows=t.values.tolist()))(compare_runs(q.get('case'), q.get('a'), q.get('b'))),
+                  '/api/examples': lambda: dict(examples=example_names(), default='synthetic_4node'),
                   '/api/check': lambda: dict(problems=case_problems(q.get('case'))),
                   '/api/network': lambda: network(q.get('case')),
                   '/api/siting': lambda: siting(q.get('case'), q.get('tech')),

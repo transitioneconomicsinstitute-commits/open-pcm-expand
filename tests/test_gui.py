@@ -1,4 +1,4 @@
-import json, os, threading, urllib.request
+import json, os, threading, urllib.request, urllib.parse
 import pytest
 from open_pcm_expand import gui
 
@@ -188,3 +188,20 @@ def test_check_table_blocks_run(server, tmp_path):
     assert e.value.code == 400
     page = urllib.request.urlopen(server + '/').read().decode()
     assert 'id="chk" hidden' in page and 'style="display' not in page.split('id="chk"')[1][:40]
+
+def test_compare_plans_panel(server, tmp_path):
+    import shutil
+    d = tmp_path / 'c'; shutil.copytree(gui.EXAMPLES / 'synthetic_4node', d)
+    for n, mw in (('r1', 10), ('r2', 25)):
+        (d / 'results' / n).mkdir(parents=True)
+        (d / 'results' / n / 'builds.csv').write_text(f'year,kind,name,type,node,MW\n2027,gen,g,solar,1,{mw}\n')
+    q = 'case=' + urllib.parse.quote(str(d))
+    assert [r['id'] for r in get(server + '/api/runs?' + q)['runs']] == ['dir:r1', 'dir:r2']
+    t = get(server + '/api/compare?' + q + '&a=dir:r1&b=dir:r2')
+    assert t['columns'] == ['item', 'A', 'B', 'B minus A'] and ['MW built: solar', 10, 25, 15] in t['rows']
+    c = urllib.request.urlopen(server + '/api/compare_csv?' + q + '&a=dir:r1&b=dir:r2')
+    assert c.headers['Content-Type'].startswith('text/csv') and b'MW built: solar' in c.read()
+    for bad in ('dir:../..', 'dir:..', 'dir:/etc', 'dir:r1/../../c'):
+        for path in ('/api/compare?', '/api/compare_csv?'):
+            with pytest.raises(urllib.error.HTTPError) as e: get(server + path + q + '&a=dir:r1&b=' + urllib.parse.quote(bad))
+            assert e.value.code == 400
