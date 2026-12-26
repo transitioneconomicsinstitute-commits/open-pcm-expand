@@ -1,6 +1,6 @@
 """Local map interface for open-pcm-expand: stdlib HTTP server on 127.0.0.1 and one HTML page (gui_page.html).
 JSON endpoints: /api/examples, /api/network?case=, POST /api/run, /api/builds?run=, POST /api/export, POST /api/sweep, GET /api/sweep_status."""
-import argparse, json, math, os, shutil, sys, threading, uuid, webbrowser
+import argparse, datetime, json, math, os, shutil, sys, threading, uuid, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -223,6 +223,21 @@ def case_problems(case):
         except Exception as e: problems = list(e.problems) if hasattr(e, 'problems') else [f'case: invalid case: {e}. Fix: read the message above and correct that file']
     return problem_rows(problems)
 
+def results_root(p):
+    """Where runs of case folder p are saved: <case>/results when the case is writable and not a bundled example, else CASES_DIR/results/<case name>."""
+    p = Path(p).resolve()
+    try: p.relative_to(EXAMPLES.resolve()); bundled = True
+    except ValueError: bundled = False
+    if not bundled and os.access(p, os.W_OK): return p / 'results'
+    return CASES_DIR / 'results' / p.name
+
+def _new_run_folder(p):
+    """A fresh <results root>/<YYYYmmdd-HHMMSS> folder, or None when it cannot be created (the run then goes to a temporary folder)."""
+    root = results_root(p); name = datetime.datetime.now().strftime('%Y%m%d-%H%M%S'); d = root / name; k = 1
+    while d.exists(): k += 1; d = root / f'{name}_{k}'
+    try: d.mkdir(parents=True); return d
+    except OSError: return None
+
 def run_case(body):
     p = resolve_case(body.get('case'))
     n = len(case_problems(body.get('case')))
@@ -230,12 +245,13 @@ def run_case(body):
     years = body.get('years') or [None]
     ys = [int(y) for y in (years if isinstance(years, list) else [years]) if y is not None]
     if not ys: ys = None
-    r = api.run(str(p), ys, mode=body.get('mode', 'rolling'))
+    out = _new_run_folder(p)
+    r = api.run(str(p), ys, out=out, mode=body.get('mode', 'rolling'))
     rid = uuid.uuid4().hex[:10]
     with _lock:
         RUNS[rid] = r
         while len(RUNS) > 8: RUNS.pop(next(iter(RUNS)))
-    d = builds_geojson(r); d['run'] = rid; return d
+    d = builds_geojson(r); d['run'] = rid; d['saved'] = out is not None; return d
 
 def export_run(body):
     r = RUNS.get(body.get('run'))
@@ -247,7 +263,7 @@ def export_run(body):
 def list_runs(case):
     """Saved runs of a case: folders with builds.csv under <case>/results, plus this session's runs of the case. id -> label."""
     p = resolve_case(case); out = []
-    root = p / 'results'
+    root = results_root(p)
     if root.is_dir(): out += [dict(id='dir:' + d.name, label=d.name) for d in sorted(root.iterdir()) if (d / 'builds.csv').is_file()]
     with _lock: out += [dict(id='run:' + k, label='this session: ' + k) for k, r in RUNS.items() if r.case and Path(r.case).resolve() == p]
     return dict(runs=out)
@@ -257,7 +273,7 @@ def _run_folder(case, rid):
     kind, _, name = str(rid or '').partition(':')
     if kind == 'run' and name in RUNS: return RUNS[name].out
     if kind != 'dir' or not name: raise ValueError('choose two runs')
-    root = (resolve_case(case) / 'results').resolve()
+    root = results_root(resolve_case(case)).resolve()
     try: d = (root / name).resolve(); d.relative_to(root)
     except (ValueError, OSError): raise ValueError('run folder is outside the results folder')
     if d == root or not (d / 'builds.csv').is_file(): raise ValueError('no such saved run')
