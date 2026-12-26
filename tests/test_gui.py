@@ -246,3 +246,8 @@ def test_page_accessibility(server):
     p = P(); p.feed(page)
     assert p.ctl and p.live
     assert [c[0] for c in p.ctl if not (c[1] or c[2] or c[0] in p.fors)] == []
+
+def test_error_carries_help(server):
+    with pytest.raises(urllib.error.HTTPError) as e: post(server + '/api/run', dict(case='nope_case', years=[2027]))
+    d = json.load(e.value)
+    assert e.value.code == 400 and d['error'] and d['help']
