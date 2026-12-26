@@ -1,12 +1,15 @@
 """Line routing, v0: a screening heuristic, not an optimisation.
 
 suggest_lines(case, top) proposes new lines between bus pairs that have no direct line, using only case data.
-Score runs 0 to 1: 0.5 * closeness + 0.5 * imbalance. Closeness is 1 - km / longest candidate (haversine from
+Score runs 0 to 1: 0.5 * closeness + 0.5 * imbalance. Closeness is 1 - km / longest candidate (route length from
 bus lat/lon, shorter is better). Imbalance is the gap between the two ends in (peak load minus existing capacity),
 scaled by the largest gap, so pairing a surplus bus with a deficit bus scores higher. Suggested reactance is
-max(0.01, 0.0004 * km) per unit. It ignores costs, limits and the rest of the system."""
+max(0.01, 0.0004 * km) per unit,
+where km is the route length (straight line x ROUTE_FACTOR). It ignores costs, limits and the rest of the system."""
 import math
 import pandas as pd
+
+ROUTE_FACTOR = 1.2   # route length = great-circle km x this, used by suggestions and the Add candidate line form
 
 def _km(la1, lo1, la2, lo2):
     p1, p2 = math.radians(la1), math.radians(la2); dp = p2 - p1; dl = math.radians(lo2 - lo1)
@@ -29,7 +32,7 @@ def suggest_lines(case, top=5):
     for i, u in enumerate(buses):
         for v in buses[i + 1:]:
             if frozenset((u, v)) in linked: continue
-            cands.append((u, v, _km(*pos[u], *pos[v]), abs(net[u] - net[v])))
+            cands.append((u, v, _km(*pos[u], *pos[v]) * ROUTE_FACTOR, abs(net[u] - net[v])))
     if not cands: return []
     kmax = max(c[2] for c in cands) or 1.0; gmax = max(c[3] for c in cands) or 1.0
     out = []
