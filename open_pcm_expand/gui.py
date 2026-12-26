@@ -55,7 +55,7 @@ def network(case):
     nodes = _read(p, 'nodes.csv'); pos, geo = bus_positions(nodes)
     gens = _read(p, 'generators.csv'); br = _read(p, 'branches.csv')
     mw = gens.groupby('node')['mw'].sum().to_dict() if len(gens) else {}
-    cfg = json.loads((p / 'case.json').read_text()) if (p / 'case.json').is_file() else {}
+    cfg = json.loads((p / 'case.json').read_text(encoding='utf-8')) if (p / 'case.json').is_file() else {}
     buses = [_feat(_pt(pos[int(r.node)]), id=int(r.node), name=str(getattr(r, 'name', r.node)), peak_MW=float(getattr(r, 'peak_MW', 0) or 0),
                    existing_MW=float(mw.get(int(r.node), 0))) for r in nodes.itertuples()]
     lines = [_feat(_ln(pos[int(r[2])], pos[int(r[3])]), name=str(r[1]), MVA=float(r.MVA), existing=True)

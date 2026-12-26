@@ -13,7 +13,7 @@ def test_new_then_check(tmp_path):
 
 def test_new_empty_has_candidate_headers(tmp_path):
     f=str(tmp_path/'e'); assert cli('new',f,'--empty').returncode==0
-    assert open(os.path.join(f,'candidates_gen.csv')).read().startswith('name,node,type')
+    assert open(os.path.join(f,'candidates_gen.csv'),encoding='utf-8').read().startswith('name,node,type')
 
 def test_check_reports_problems(tmp_path):
     f=str(tmp_path/'c'); cli('new',f)

@@ -216,14 +216,14 @@ def expand_rolling(case, years, basis='deterministic', step=None, log=print, ckp
         f=ckpt and os.path.join(ckpt,f'builds_{y}.csv')
         if f and os.path.exists(f):
             d=pd.read_csv(f); cf=f[:-4]+'_cost.json'
-            if os.path.exists(cf): costs.append(json.load(open(cf)))
+            if os.path.exists(cf): costs.append(json.load(open(cf,encoding='utf-8')))
         else:
             t=time.time(); d=expand_year(case,y,basis,fixed_builds=dict(built),log=lambda s:None,threads=threads,exclude=exclude,days=days).assign(basis=basis)
             log(f'{basis} {y} Optimal {time.time()-t:.1f}s')
             if d.attrs.get('cost'): costs.append(d.attrs['cost'])
             if f:
                 d.to_csv(f,index=False)
-                if d.attrs.get('cost'): json.dump(d.attrs['cost'],open(f[:-4]+'_cost.json','w'))
+                if d.attrs.get('cost'): json.dump(d.attrs['cost'],open(f[:-4]+'_cost.json','w',encoding='utf-8'))
         rows+=d.to_dict('records')
         for r in d.itertuples():
             if r.MW>1: built[r.name]=built.get(r.name,0)+r.MW

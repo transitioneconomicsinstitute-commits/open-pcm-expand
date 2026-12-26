@@ -14,7 +14,7 @@ def _case(root, branches, cand_lines=None):
     branches.to_csv(p/'branches.csv',index=False)
     if cand_lines is not None: cand_lines.to_csv(p/'candidates_lines.csv',index=False)
     pd.DataFrame(dict(hour=np.arange(8760),load=np.ones(8760))).to_csv(p/'profiles.csv',index=False)
-    (p/'case.json').write_text('{"base_year":2026,"discount_rate":0.08,"voll_usd_mwh":1000,"line_loss_frac":0}')
+    (p/'case.json').write_text('{"base_year":2026,"discount_rate":0.08,"voll_usd_mwh":1000,"line_loss_frac":0}',encoding='utf-8')
     return P.Case(str(p))
 
 

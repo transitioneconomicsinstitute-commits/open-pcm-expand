@@ -61,7 +61,7 @@ def main_new_check_export(cmd,argv):
         f=os.path.join(A.result,'builds.csv'); cp=os.path.join(A.result,'case_path.txt')
         if not os.path.exists(f) or not os.path.exists(cp): a.error(f'{A.result} has no builds.csv and case_path.txt (run open-pcm-expand first)')
         df=pd.read_csv(f); ys=sorted(df['year'].unique()) if 'year' in df and len(df) else [A.year or 0]
-        try: r=ExpandResult(df,ys,open(cp).read().strip(),A.result).dispatch(A.year,A.hours)
+        try: r=ExpandResult(df,ys,open(cp,encoding='utf-8').read().strip(),A.result).dispatch(A.year,A.hours)
         except ImportError as e: print(e); return 1
         except (FileNotFoundError,FileExistsError,ValueError) as e: a.error(str(e))
         print(f'mean price {r.mean_price:.2f} USD/MWh, unserved {r.unserved_mwh:,.1f} MWh of {r.load_mwh:,.0f} MWh. Report: {r.report}'); return 0
@@ -73,7 +73,7 @@ def main_new_check_export(cmd,argv):
         f=os.path.join(A.case,'builds.csv'); cp=os.path.join(A.case,'case_path.txt')
         if not os.path.exists(f): a.error(f'{A.case} has no builds.csv (run open-pcm-expand first)')
         df=pd.read_csv(f); ys=sorted(int(y) for y in df['year'].unique()) if 'year' in df and len(df) else [0]
-        r=ExpandResult(df,ys,open(cp).read().strip() if os.path.exists(cp) else None,A.case)
+        r=ExpandResult(df,ys,open(cp,encoding='utf-8').read().strip() if os.path.exists(cp) else None,A.case)
         try: p=r.to_excel(A.out or os.path.join(A.case,'results.xlsx'))
         except ImportError as e: print(e); return 1
         print(f'wrote {p}'); return 0
@@ -97,8 +97,8 @@ def new_case(folder,empty=False):
         if os.path.exists(rm): os.remove(rm)
     else:
         workbook.new_case(folder,empty=True)
-        open(os.path.join(folder,'candidates_gen.csv'),'w').write('name,node,type,capex_usd_kw,life,max_mw,profile,heat_rate,fuel_usd_mmbtu,vom,energy_hours,rte\n')
-        open(os.path.join(folder,'candidates_lines.csv'),'w').write('name,from,to,max_mw,x_pu,capex_usd_mw,life\n')
+        open(os.path.join(folder,'candidates_gen.csv'),'w',encoding='utf-8',newline='').write('name,node,type,capex_usd_kw,life,max_mw,profile,heat_rate,fuel_usd_mmbtu,vom,energy_hours,rte\n')
+        open(os.path.join(folder,'candidates_lines.csv'),'w',encoding='utf-8',newline='').write('name,from,to,max_mw,x_pu,capex_usd_mw,life\n')
 
 def _quote(path):
     """Quote a path for the current shell: double quotes on Windows (cmd, PowerShell), shlex.quote elsewhere."""
@@ -194,7 +194,7 @@ def _main():
     elif A.mode=='foresight': b=expand(C,A.years,A.basis,threads=A.threads); ys=A.years
     else: b=expand_rolling(C,A.years,A.basis,ckpt=os.path.join(A.out,'checkpoints'),threads=A.threads); ys=A.years
     b.to_csv(os.path.join(A.out,'builds.csv'),index=False)
-    open(os.path.join(A.out,'case_path.txt'),'w').write(os.path.abspath(A.case))
+    open(os.path.join(A.out,'case_path.txt'),'w',encoding='utf-8').write(os.path.abspath(A.case))
     if A.pcm:
         y=ys[-1]; r=pcm(C,y,cum_builds(b,y),ckpt=os.path.join(A.out,'pcm_ckpt'),threads=A.threads)
         for k,v in r.items():

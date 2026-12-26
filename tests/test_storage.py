@@ -22,7 +22,7 @@ def _write_case(root, storage=None, gen_bess=None):
     pd.DataFrame(columns=['name','from','to','MVA','x_pu']).to_csv(f'{root}/branches.csv',index=False)
     if storage is not None:
         pd.DataFrame(storage).to_csv(f'{root}/storage.csv',index=False)
-    (root/'case.json').write_text(json.dumps(dict(base_year=2026,discount_rate=0.08,voll_usd_mwh=1000,line_loss_frac=0)))
+    (root/'case.json').write_text(json.dumps(dict(base_year=2026,discount_rate=0.08,voll_usd_mwh=1000,line_loss_frac=0)),encoding='utf-8')
     return P.Case(str(root))
 
 def _storage_row(**kw):

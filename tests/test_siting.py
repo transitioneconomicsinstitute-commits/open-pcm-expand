@@ -24,7 +24,7 @@ def test_prices_term(tmp_path):
 
 def test_mean_nodal_prices_and_cli(tmp_path):
     from open_pcm_expand.siting import mean_nodal_prices
-    (tmp_path/'prices_hourly_2027.csv').write_text('hour,1,2,3,4\n0,10,20,30,40\n1,30,40,50,60\n')
+    (tmp_path/'prices_hourly_2027.csv').write_text('hour,1,2,3,4\n0,10,20,30,40\n1,30,40,50,60\n',encoding='utf-8')
     assert mean_nodal_prices(tmp_path)=={1:20.0,2:30.0,3:40.0,4:50.0}
     r=subprocess.run([sys.executable,'-m','open_pcm_expand','site',CASE,'--tech','solar','--prices-from',str(tmp_path)],capture_output=True,text=True)
     assert r.returncode==0 and 'mean nodal price' in r.stdout
