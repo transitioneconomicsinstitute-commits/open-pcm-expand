@@ -205,8 +205,28 @@ def builds_geojson(result):
                 capex_musd_by_year=[dict(year=y, capex_musd=round(v, 3)) for y, v in sorted(capex.items())], summary=_summary(rows, result.years), out=result.out, cost_breakdown=result.cost_breakdown,
                 by_tech=api.build_summary(result.builds, str(case))[0], total=api.build_summary(result.builds, str(case))[1])
 
+def case_problems(case):
+    """Structured problems (file, row, column, problem, fix) of a case folder; [] when it is fine. Same checks as the check command."""
+    from open_pcm.case import Case as BaseCase
+    from open_pcm.validate import check_case, problem_rows
+    from .check import check_expand_files
+    from . import Case
+    p = resolve_case(case)
+    try:
+        base = BaseCase(str(p), validate=False); problems = list(check_case(base)); nodes = None
+        try: nodes = set(int(x) for x in base.nodes.node)
+        except Exception: pass
+        problems += check_expand_files(str(p), nodes)
+    except Exception as e: problems = [f'case: cannot be read ({e}). Fix: check that the folder holds the open-pcm case files']
+    if not problems:
+        try: Case(str(p))
+        except Exception as e: problems = list(e.problems) if hasattr(e, 'problems') else [f'case: invalid case: {e}. Fix: read the message above and correct that file']
+    return problem_rows(problems)
+
 def run_case(body):
     p = resolve_case(body.get('case'))
+    n = len(case_problems(body.get('case')))
+    if n: raise ValueError(f'the case has {n} problem(s); fix them (see the table) and open it again before running')
     years = body.get('years') or [None]
     ys = [int(y) for y in (years if isinstance(years, list) else [years]) if y is not None]
     if not ys: ys = None
@@ -293,6 +313,7 @@ class Handler(BaseHTTPRequestHandler):
             with _lock: d = dict(SWEEP)
             return self._send(200, json.dumps(d, allow_nan=False))
         routes = {'/api/examples': lambda: dict(examples=example_names(), default='synthetic_4node'),
+                  '/api/check': lambda: dict(problems=case_problems(q.get('case'))),
                   '/api/network': lambda: network(q.get('case')),
                   '/api/siting': lambda: siting(q.get('case'), q.get('tech')),
                   '/api/routing': lambda: routing(q.get('case'), q.get('top')),
