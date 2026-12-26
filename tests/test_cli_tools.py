@@ -74,9 +74,25 @@ def test_run_prints_next_steps_with_real_folder(monkeypatch,capsys,tmp_path):
     case=tmp_path/'case'; case.mkdir(); out=tmp_path/'my run'
     monkeypatch.setattr(m,'expand_year',lambda *a,**k: pd.DataFrame())
     monkeypatch.setattr(m,'Case',lambda p: None)
+    monkeypatch.setattr(m,'case_problems',lambda c: [])
     monkeypatch.setattr('open_pcm_expand.api.format_summary',lambda *a: 'SUMMARY')
     monkeypatch.setattr(sys,'argv',['open-pcm-expand',str(case),str(out),'--year','2027'])
     m.main(); o=capsys.readouterr().out
     assert o.index('SUMMARY')<o.index('Next steps:')
     q="'"+str(out)+"'"
     assert f'export-results {q}' in o and f'compare {q} OTHER_RUN_FOLDER' in o and f'export-to-pcm {q} ' in o
+
+
+def _bad_case(tmp_path):
+    f=str(tmp_path/'c'); cli('new',f)
+    g=pd.read_csv(os.path.join(f,'generators.csv')); g.loc[0,'node']=99; g.to_csv(os.path.join(f,'generators.csv'),index=False)
+    return f
+
+def test_run_precheck_blocks_bad_case(tmp_path):
+    f=_bad_case(tmp_path); out=tmp_path/'out'
+    r=cli(f,str(out),'--year','2027'); assert r.returncode==1 and 'problem' in r.stdout and 'Fix:' in r.stdout
+    assert not out.exists()
+
+def test_run_skip_check_bypasses(tmp_path):
+    f=_bad_case(tmp_path); out=tmp_path/'out'
+    r=cli(f,str(out),'--year','2027','--skip-check'); assert 'Fix:' not in r.stdout
