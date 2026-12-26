@@ -83,6 +83,12 @@ def _opt(body, key, default, top=None):
     if top is not None and v > top: raise ValueError(f'{key} must be at most {top}')
     return v
 
+def siting(case, tech):
+    """Buses ranked for a new unit of `tech` (open_pcm_expand.siting.rank_buses)."""
+    from . import siting as S
+    import open_pcm_expand as P
+    return dict(tech=tech, ranking=S.rank_buses(P.Case(str(resolve_case(case))), tech))
+
 def _managed(p):
     try: Path(p).resolve().relative_to(CASES_DIR.resolve()); return True
     except ValueError: return False
@@ -239,6 +245,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, open(f, 'rb').read(), 'text/html; charset=utf-8')
         routes = {'/api/examples': lambda: dict(examples=example_names(), default='synthetic_4node'),
                   '/api/network': lambda: network(q.get('case')),
+                  '/api/siting': lambda: siting(q.get('case'), q.get('tech')),
                   '/api/builds': lambda: builds_geojson(RUNS[q.get('run')]) if q.get('run') in RUNS else (_ for _ in ()).throw(ValueError('unknown run'))}
         if u.path in routes: return self._guard(routes[u.path])
         self._send(404, json.dumps(dict(error='not found')))
