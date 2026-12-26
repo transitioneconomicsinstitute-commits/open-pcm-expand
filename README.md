@@ -33,6 +33,8 @@ open-pcm-expand dispatch out --hours 48
 open-pcm-expand new mycase            # copy of the synthetic example to edit (--empty gives headers only)
 open-pcm-expand check mycase          # prints "ok" or what is wrong with the files
 open-pcm-expand info mycase           # short summary: years, nodes, generators by technology, candidates, peak load; --json for machine output
+open-pcm-expand examples            # lists the bundled example cases (name, nodes, years, path); --json for machine output
+open-pcm-expand examples --copy NAME DEST   # copies one example to a new folder (refuses if DEST exists)
 open-pcm-expand mycase out --year 2027
 open-pcm-expand doctor                 # checks the installation; --json for machine output
 open-pcm-expand runs                   # lists saved runs (date, case, years, total cost, folder); --json for machine output
