@@ -14,7 +14,7 @@ aside{width:380px;overflow:auto;padding:10px;border-left:1px solid #d1d5db}table
 <button id="run">Run</button><label>Year <input type="range" id="yr" min="0" max="0" value="0"></label><b id="yrl"></b>
 <button id="exp" disabled>Export to open-pcm</button><span id="msg"></span></header>
 <main><div id="mapbox"><div id="map"></div><svg id="svg" style="display:none;background:#f8fafc"></svg></div>
-<aside><div id="legend"></div><div id="sum"></div><h4>Builds up to the selected year</h4><table id="tbl"></table><h4>Capex by year (million USD)</h4><svg id="chart" width="350" height="150"></svg></aside></main>
+<aside><div id="legend"></div><div id="sum"></div><h4>MW and capex by technology and year</h4><table id="tech"></table><h4>Builds up to the selected year</h4><table id="tbl"></table><h4>Capex by year (million USD)</h4><svg id="chart" width="350" height="150"></svg></aside></main>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" onerror="window.NOGL=1"></script>
 <script>
 const COL={solar:'#f59e0b',wind:'#0ea5e9',thermal:'#6b7280',bess:'#8b5cf6',hydro:'#2563eb',line:'#dc2626'};
@@ -32,8 +32,10 @@ async function exp(){try{const s=await j('/api/export',{run:RUN});msg(`exported 
 const sel=()=>RES?RES.years[+$('yr').value]:null;
 function visible(){const y=sel();if(!RES)return{g:[],l:[],t:[]};const f=x=>x.properties.year<=y;
  return{g:RES.generators.features.filter(f),l:RES.lines.features.filter(f),t:RES.builds.filter(b=>b.year<=y)}}
-function draw(){const y=sel();$('yrl').textContent=y||'';const v=visible();table(v.t);chart();
+function draw(){const y=sel();$('yrl').textContent=y||'';const v=visible();table(v.t);techTable();chart();
  if(window.NOGL||!window.maplibregl||!NET.geo)svg(v);else gl(v)}
+function techTable(){if(!RES){$('tech').innerHTML='';return}const y=sel(),r=(RES.by_tech||[]).filter(x=>x.year<=y),f=n=>n.toLocaleString(undefined,{maximumFractionDigits:1});
+ $('tech').innerHTML='<tr><th>Year</th><th>Technology</th><th>MW</th><th>Capex $M</th></tr>'+r.map(x=>`<tr><td>${x.year}</td><td>${x.type}</td><td>${f(x.MW)}</td><td>${f(x.capex_musd)}</td></tr>`).join('')+`<tr><th colspan="2">Total to ${y}</th><th>${f(r.reduce((a,x)=>a+x.MW,0))}</th><th>${f(r.reduce((a,x)=>a+x.capex_musd,0))}</th></tr>`}
 function table(t){$('tbl').innerHTML='<tr><th>Year</th><th>Name</th><th>Type</th><th>MW</th></tr>'+t.map(b=>`<tr><td>${b.year}</td><td>${b.name}</td><td>${b.type}</td><td>${b.MW.toLocaleString()}</td></tr>`).join('')}
 function chart(){const s=$('chart');if(!RES||!RES.capex_musd_by_year.length){s.innerHTML='';return}const d=RES.capex_musd_by_year,m=Math.max(...d.map(x=>x.capex_musd))||1,w=330/d.length;
  s.innerHTML=d.map((x,i)=>{const h=110*x.capex_musd/m;return`<rect x="${10+i*w}" y="${120-h}" width="${w*.8}" height="${h}" fill="${x.year<=sel()?'#2563eb':'#cbd5e1'}"/><text x="${10+i*w}" y="135" font-size="10">${x.year}</text><text x="${10+i*w}" y="${116-h}" font-size="9">${x.capex_musd.toFixed(0)}</text>`}).join('')}
