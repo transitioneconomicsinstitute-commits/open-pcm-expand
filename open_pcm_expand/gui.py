@@ -73,6 +73,10 @@ def _costs(case_path, builds):
         out.append(c / 1e6)
     return out
 
+def _summary(rows, years):
+    if not rows: return f'No builds chosen for {years[0]}-{years[-1]}.'
+    return f"{len(rows)} builds, {sum(r['MW'] for r in rows):,.0f} MW, years {years[0]}-{years[-1]}."
+
 def builds_geojson(result):
     """GeoJSON of built generators (points near their bus, sized by MW) and built lines, each with year, plus capex by year."""
     case = result.case
@@ -97,7 +101,7 @@ def builds_geojson(result):
             ang = 2 * math.pi * k / 6 + 0.5; r = 0.05 * span
             x, y0 = pos[n]; gen.append(_feat(_pt((x + r * math.cos(ang), y0 + r * math.sin(ang))), node=n, **row))
     return dict(years=result.years, builds=rows, generators=_fc(gen), lines=_fc(lines),
-                capex_musd_by_year=[dict(year=y, capex_musd=round(v, 3)) for y, v in sorted(capex.items())], summary=result.summary())
+                capex_musd_by_year=[dict(year=y, capex_musd=round(v, 3)) for y, v in sorted(capex.items())], summary=_summary(rows, result.years), out=result.out)
 
 def run_case(body):
     p = resolve_case(body.get('case'))
