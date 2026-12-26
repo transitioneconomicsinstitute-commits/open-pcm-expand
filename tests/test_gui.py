@@ -280,3 +280,9 @@ def test_doctor_endpoint_and_button(server):
     assert rows and {'status', 'check', 'detail', 'hint'} <= set(rows[0])
     page = urllib.request.urlopen(server + '/').read().decode()
     assert 'Check installation' in page and 'Installation check table' in page
+
+
+def test_page_has_builds_list_and_reduced_motion(server):
+    h = urllib.request.urlopen(server + '/').read().decode()
+    assert 'id="byl"' in h and 'Builds in this year' in h
+    assert 'prefers-reduced-motion: reduce' in h and 'jumpTo' in h and 'flyTo' in h
