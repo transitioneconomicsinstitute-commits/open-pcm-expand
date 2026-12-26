@@ -40,6 +40,12 @@ def test_readme_run_export_compare(work):
     assert (work / 'diff.csv').exists()
 
 
+def test_readme_doctor(work):
+    r = ok(work, 'doctor')
+    assert 'bundled example' in r.stdout
+    ok(work, 'doctor', '--json')
+
+
 def test_readme_site_and_route(work):
     if not (work / 'mycase').exists(): ok(work, 'new', 'mycase')
     ok(work, 'site', '--tech', 'solar', 'mycase', '--top', 3)
@@ -48,7 +54,7 @@ def test_readme_site_and_route(work):
 
 def test_readme_still_shows_commands():
     t = (ROOT / 'README.md').read_text(encoding='utf-8')
-    for c in ('open-pcm-expand check mycase', 'open-pcm-expand mycase out --year 2027',
+    for c in ('open-pcm-expand doctor', 'open-pcm-expand check mycase', 'open-pcm-expand mycase out --year 2027',
               'open-pcm-expand compare outA outB --csv diff.csv',
               'open-pcm-expand site --tech solar mycase --top 3', 'open-pcm-expand route mycase --top 3',
               'open-pcm-expand export-results out --out out/results.xlsx',
