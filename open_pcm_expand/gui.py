@@ -114,6 +114,17 @@ def export_run(body):
     if not os.path.isabs(out): raise ValueError('give an absolute output folder')
     s = r.to_pcm(out); s['out'] = out; return s
 
+DISPATCH = {}          # run id -> open-pcm result folder report path
+
+def dispatch_run(body):
+    r = RUNS.get(body.get('run'))
+    if r is None: raise ValueError('run the case first')
+    h = body.get('hours')
+    try: d = r.dispatch(body.get('year'), int(h) if h else None)
+    except ImportError as e: raise ValueError(str(e))
+    DISPATCH[body['run']] = str(d.report)
+    return dict(mean_price=d.mean_price, unserved_mwh=d.unserved_mwh, load_mwh=d.load_mwh, report='/report?run=' + body['run'])
+
 class Handler(BaseHTTPRequestHandler):
     server_version = 'open-pcm-expand-gui'
     def log_message(self, fmt, *a): sys.stderr.write('%s - %s\n' % (self.address_string(), fmt % a))
@@ -129,6 +140,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path in ('/', '/index.html'): return self._send(200, PAGE.read_text(encoding='utf-8'), 'text/html; charset=utf-8')
+        if u.path == '/report':
+            f = DISPATCH.get(q.get('run'))
+            if not f or not os.path.exists(f): return self._send(404, json.dumps(dict(error='no report; dispatch first')))
+            return self._send(200, open(f, 'rb').read(), 'text/html; charset=utf-8')
         routes = {'/api/examples': lambda: dict(examples=example_names(), default='synthetic_4node'),
                   '/api/network': lambda: network(q.get('case')),
                   '/api/builds': lambda: builds_geojson(RUNS[q.get('run')]) if q.get('run') in RUNS else (_ for _ in ()).throw(ValueError('unknown run'))}
@@ -137,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path)
         def body(): return json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
-        routes = {'/api/run': run_case, '/api/export': export_run}
+        routes = {'/api/run': run_case, '/api/export': export_run, '/api/dispatch': dispatch_run}
         if u.path in routes: return self._guard(lambda: routes[u.path](body()))
         self._send(404, json.dumps(dict(error='not found')))
 

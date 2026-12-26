@@ -66,3 +66,6 @@ From v0.2.0:
 - **Post-build PCM check:** `pcm()` re-runs chronological dispatch on the chosen builds for the full year in chunks (default 168 h plus 24 h look-ahead). It carries BESS SOC and committed thermal MW from one chunk to the next, uses a linear relaxed unit commitment, and writes optional per-chunk checkpoints.
 - **Demand growth:** `growth.csv` (`year, factor`) scales nodal peaks. Without it, the `demand_growth` setting from open-pcm applies.
 - **Threads:** HiGHS uses every core available to the process. Override this with `OPEN_PCM_THREADS` or `--threads`.
+
+## Unreleased
+- `ExpandResult.dispatch()`, `open-pcm-expand dispatch RESULT`, and a "Dispatch in open-pcm" button in the map interface (needs open-pcm).

@@ -14,6 +14,16 @@ class ExpandResult:
     def to_pcm(s, out):
         """Write an open-pcm case with the builds applied (see export_to_pcm); returns its summary dict."""
         return export_to_pcm(s.out, os.fspath(out), case=s.case)
+    def dispatch(s, year=None, hours=None, out=None):
+        """Export the builds to an open-pcm case and run open-pcm on it (year: last built year by default;
+        hours: number of hours from the start of the year, default the open-pcm default). Returns open-pcm's RunResult
+        (mean_price, unserved_mwh, load_mwh, report)."""
+        try: import open_pcm
+        except ImportError: raise ImportError('dispatch needs open-pcm: pip install open-pcm (or pip install -e path/to/open-pcm)') from None
+        case=os.path.join(tempfile.mkdtemp(prefix='open_pcm_expand_case_'),'case')
+        y=year if year is not None else s.years[-1]
+        export_to_pcm(s.out, case, case=s.case, year=y)
+        return open_pcm.run_case(case, y, out, hours=None if hours is None else (0, int(hours)-1))
 
 def run(case, years=None, out=None, mode='rolling', basis='deterministic', threads=None):
     """case: case folder path or a Case. years: a year or list of years (default: the case base_year + 1).
