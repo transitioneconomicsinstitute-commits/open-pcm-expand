@@ -123,7 +123,7 @@ def test_new_field_validation(server, cases, body):
     assert e.value.code == 400 and not cases.exists()
 
 def test_siting_endpoint(server, tmp_path, monkeypatch):
-    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('HOME', str(tmp_path)); monkeypatch.setenv('USERPROFILE', str(tmp_path))
     d = get(server + '/api/siting?case=synthetic_4node&tech=solar')
     assert d['tech'] == 'solar' and len(d['ranking']) == 4 and {'bus', 'name', 'score', 'reasons'} <= set(d['ranking'][0])
     with pytest.raises(urllib.error.HTTPError) as e: get(server + '/api/siting?case=synthetic_4node&tech=coal')
@@ -131,7 +131,7 @@ def test_siting_endpoint(server, tmp_path, monkeypatch):
     assert b'id="st"' in urllib.request.urlopen(server + '/').read()
 
 def test_routing_endpoint(server, tmp_path, monkeypatch):
-    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('HOME', str(tmp_path)); monkeypatch.setenv('USERPROFILE', str(tmp_path))
     d = get(server + '/api/routing?case=synthetic_4node&top=3')
     s = d['suggestions']
     assert 0 < len(s) <= 3 and {'from_bus', 'to_bus', 'names', 'km', 'score', 'reasons', 'reactance'} <= set(s[0])
@@ -141,7 +141,7 @@ def test_routing_endpoint(server, tmp_path, monkeypatch):
 
 def test_excel_download(server, tmp_path, monkeypatch):
     pytest.importorskip('openpyxl')
-    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('HOME', str(tmp_path)); monkeypatch.setenv('USERPROFILE', str(tmp_path))
     r = post(server + '/api/run', dict(case='synthetic_4node', years=[2027]))
     resp = urllib.request.urlopen(server + '/api/excel?run=' + r['run'])
     assert 'attachment' in resp.headers['Content-Disposition']
@@ -154,7 +154,7 @@ def test_excel_download(server, tmp_path, monkeypatch):
 
 def test_cost_breakdown_and_sweep(server, tmp_path, monkeypatch):
     import time
-    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('HOME', str(tmp_path)); monkeypatch.setenv('USERPROFILE', str(tmp_path))
     r = post(server + '/api/run', dict(case='synthetic_4node', years=[2027]))
     assert 'cost_breakdown' in r and (r['cost_breakdown'] is None or r['cost_breakdown']['overnight_capex'] > 0)
     with pytest.raises(urllib.error.HTTPError) as e: post(server + '/api/sweep', dict(case='synthetic_4node', tech='coal', scales=[1]))
