@@ -2,7 +2,7 @@
   python -m open_pcm_expand CASE_DIR OUT_DIR --year Y | --years Y1 Y2 ... [--mode foresight|rolling] [--basis B] [--pcm]
   open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y] | export-results CASE_OR_RESULT [--out F.xlsx] | dispatch RESULT [--year Y] [--hours N] | site CASE --tech solar|wind|thermal|bess
   python -m open_pcm_expand two-stage STAGE1_CASE STAGE2_CASE OUT_DIR --years1 ... --years2 ... [--pcm-years ...]"""
-import argparse, os, sys
+import argparse, json, os, sys
 from .export import export_to_pcm
 from . import Case, expand_year, expand, expand_rolling, pcm, cum_builds, two_stage
 
@@ -28,11 +28,24 @@ def main_new_check_export(cmd,argv):
         A=a.parse_args(argv); new_case(A.folder,empty=A.empty)
         print(f'created {A.folder}. Edit the CSV files, then: open-pcm-expand check {A.folder}'); return 0
     if cmd=='check':
-        a.add_argument('case'); A=a.parse_args(argv)
+        a.add_argument('case'); a.add_argument('--json',action='store_true',help='print problems as JSON rows'); A=a.parse_args(argv)
         if not os.path.isdir(A.case): a.error(f'case folder not found: {A.case}')
-        try: Case(A.case)
-        except Exception as e:
-            print(e if hasattr(e,'problems') else f'invalid case: {e}'); return 1
+        from open_pcm.case import Case as BaseCase
+        from open_pcm.validate import check_case, format_problems, problem_rows
+        from .check import check_expand_files
+        try:
+            base=BaseCase(A.case,validate=False); problems=list(check_case(base))
+            nodes=None
+            try: nodes=set(int(x) for x in base.nodes.node)
+            except Exception: pass
+            problems+=check_expand_files(A.case,nodes)
+        except Exception as e: problems=[f'case: cannot be read ({e}). Fix: check that the folder holds the open-pcm case files']
+        if not problems:
+            try: Case(A.case)
+            except Exception as e:
+                problems=list(e.problems) if hasattr(e,'problems') else [f'case: invalid case: {e}. Fix: read the message above and correct that file']
+        if A.json: print(json.dumps(problem_rows(problems),indent=2)); return 1 if problems else 0
+        if problems: print(format_problems(problems)); return 1
         print('ok'); return 0
     if cmd=='dispatch':
         a.add_argument('result',help='folder with builds.csv from a run'); a.add_argument('--year',type=int); a.add_argument('--hours',type=int,help='dispatch only the first N hours')

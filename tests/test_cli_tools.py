@@ -18,7 +18,7 @@ def test_new_empty_has_candidate_headers(tmp_path):
 def test_check_reports_problems(tmp_path):
     f=str(tmp_path/'c'); cli('new',f)
     g=pd.read_csv(os.path.join(f,'generators.csv')); g.loc[0,'node']=99; g.to_csv(os.path.join(f,'generators.csv'),index=False)
-    r=cli('check',f); assert r.returncode==1 and 'invalid case' in r.stdout
+    r=cli('check',f); assert r.returncode==1 and 'problem' in r.stdout and 'Fix:' in r.stdout
     assert cli('check',str(tmp_path/'nope')).returncode!=0
 
 def _result(tmp_path):
@@ -43,3 +43,26 @@ def test_export_year_filter_and_errors(tmp_path):
     r=_result(tmp_path); s=export_to_pcm(r,str(tmp_path/'o1'),case=CASE,year=2027); assert s['lines']==0
     with pytest.raises(FileExistsError): export_to_pcm(r,str(tmp_path/'o1'),case=CASE)
     with pytest.raises(ValueError): export_to_pcm(r,str(tmp_path/'o2'))
+
+def _edit(tmp_path,fname,fn):
+    f=str(tmp_path/'c'); cli('new',f); p=os.path.join(f,fname); d=pd.read_csv(p); fn(d); d.to_csv(p,index=False); return f
+
+def test_check_unknown_bus_on_candidate(tmp_path):
+    f=_edit(tmp_path,'candidates_gen.csv',lambda d:d.__setitem__('node',[99]+list(d.node[1:])))
+    r=cli('check',f); assert r.returncode==1
+    assert 'candidates_gen.csv row 2, column node' in r.stdout and '. Fix: ' in r.stdout and '1 problem found.' in r.stdout
+
+def test_check_negative_mw(tmp_path):
+    f=_edit(tmp_path,'candidates_lines.csv',lambda d:d.__setitem__('max_mw',[-5]+list(d.max_mw[1:])))
+    r=cli('check',f); assert r.returncode==1 and 'candidates_lines.csv row 2, column max_mw' in r.stdout and 'negative' in r.stdout
+
+def test_check_missing_column(tmp_path):
+    f=_edit(tmp_path,'candidates_gen.csv',lambda d:d.drop(columns=['life'],inplace=True))
+    r=cli('check',f); assert r.returncode==1 and 'candidates_gen.csv is missing column(s): life' in r.stdout and 'Fix:' in r.stdout
+
+def test_check_json(tmp_path):
+    import json
+    f=_edit(tmp_path,'candidates_gen.csv',lambda d:d.__setitem__('node',[99]+list(d.node[1:])))
+    r=cli('check',f,'--json'); assert r.returncode==1
+    rows=json.loads(r.stdout); assert rows[0]['file']=='candidates_gen.csv' and rows[0]['row']==2 and rows[0]['column']=='node' and rows[0]['fix']
+    g=str(tmp_path/'ok'); cli('new',g); r=cli('check',g,'--json'); assert r.returncode==0 and json.loads(r.stdout)==[]
