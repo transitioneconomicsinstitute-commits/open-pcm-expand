@@ -36,6 +36,14 @@ open-pcm-expand mycase out --year 2027
 open-pcm-expand mycase out --years 2028 2030 2032 --mode rolling --pcm
 ```
 
+`check CASE --json` prints the problems as JSON rows, each with the file, row, column and a fix hint, for scripts and editors.
+
+Compare two runs (results folders A and B) side by side, as B minus A, and optionally write the table to a CSV file:
+
+```
+open-pcm-expand compare outA outB --csv diff.csv
+```
+
 Edit the CSV files in `mycase` (see [Case format](#case-format)). `--mode` is `rolling` or `foresight`, `--basis` picks a scenario basis, `--pcm` adds a chronological full-year check of the last year, and `--threads` limits HiGHS threads.
 
 ## Map app tour
@@ -51,6 +59,9 @@ It serves one page at http://127.0.0.1:8761/ on the loopback interface only. The
 - Candidate editing: add, change or remove candidate generators and lines from the page before a run.
 - Siting panel: ranks buses for a new unit of a chosen technology, using the same heuristic as `site`.
 - Line suggestions: proposes lines between unconnected buses, using the same heuristic as `route`.
+- Problems table: opening a case checks it, lists any problems (file, row, column, fix) in a table and blocks Run until they are fixed.
+- Compare plans panel: pick two saved runs and see their builds and costs side by side (B minus A), as `compare` does.
+- Saved runs: each GUI run is saved to `<case>/results/<timestamp>`. Bundled examples are read-only, so their runs go to `~/open_pcm_expand_cases/results/<example>/<timestamp>`.
 - Results: a builds table and a capex chart beside the map, and an "Export to open-pcm" button that writes a case for open-pcm (default folder `~/open_pcm_expand_export/RUN`).
 
 ## Screening tools

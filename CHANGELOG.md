@@ -18,6 +18,8 @@
 - Capex sweep: `open_pcm_expand.sweep` and `open-pcm-expand sweep CASE --tech --scales`, plus a capex sensitivity panel in the GUI that runs in the background.
 - Cost breakdown after a run (capex, fixed O&M, operations, total system cost) in the summary, sweep, Excel and `cost.json`, with a cost table in the GUI.
 - `check --json` for machine-readable results.
+- `open-pcm-expand compare A B [--csv OUT]` compares two runs side by side (B minus A).
+- GUI: a Compare plans panel, and runs saved to `<case>/results/<timestamp>` (bundled examples: `~/open_pcm_expand_cases/results/<example>/<timestamp>`).
 
 ### Changed
 
