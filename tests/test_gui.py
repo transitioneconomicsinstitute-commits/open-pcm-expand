@@ -291,3 +291,11 @@ def test_page_has_builds_list_and_reduced_motion(server):
 def test_page_has_map_summary(server):
     h = urllib.request.urlopen(server + '/').read().decode()
     assert 'id="mapsum"' in h and 'aria-live="polite"' in h and 'function mapSummary' in h and 'mapSummary(v,y)' in h
+
+
+def test_year_slider_accessible_and_play(server):
+    h = urllib.request.urlopen(server + '/').read().decode()
+    assert 'aria-label="Year shown on map"' in h and 'aria-describedby="yrl"' in h
+    assert "setAttribute('aria-valuetext'" in h
+    assert '<button id="play" type="button" aria-pressed="false">Play</button>' in h
+    assert "'Pause'" in h and 'setInterval' in h and 'playStop();try{' in h
