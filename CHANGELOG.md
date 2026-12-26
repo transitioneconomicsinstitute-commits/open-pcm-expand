@@ -8,6 +8,29 @@
 
 - `open-pcm-expand new FOLDER [--empty]` starts a case folder and `check CASE` validates one, as in open-pcm.
 - `open-pcm-expand export-to-pcm RESULT OUT [--case CASE] [--year Y]` writes an open-pcm case from a run: the base case plus the built generators, batteries (storage.csv) and lines. Python: `open_pcm_expand.export.export_to_pcm`. Runs now record the case folder in `case_path.txt` next to builds.csv.
+
+### Added
+
+- Map interface: candidate markers drawn on the map, editable assumed defaults in the add forms with server-side validation, and markers that scale with zoom.
+- Siting ranking and a siting panel on the map (`rank_buses`, `site` CLI), with an optional mean nodal price term from open-pcm dispatch results (`--prices-from`).
+- Line suggestions (`suggest_lines`, `route` CLI) with a suggestions panel and a dashed orange map layer.
+- Excel export: `ExpandResult.to_excel`, the `export-results` CLI and a Download Excel button.
+- Capex sweep: `open_pcm_expand.sweep` and `open-pcm-expand sweep CASE --tech --scales`, plus a capex sensitivity panel in the GUI that runs in the background.
+- Cost breakdown after a run (capex, fixed O&M, operations, total system cost) in the summary, sweep, Excel and `cost.json`, with a cost table in the GUI.
+- `check --json` for machine-readable results.
+
+### Changed
+
+- The capital charge is labelled as a present value, with overnight capex shown beside it.
+- `check` is friendlier: it names the file, row and column and gives a fix hint for expand's own files.
+- Suggested lines and the add-line form use one route length convention (factor 1.2).
+- The GUI shows structured case problems as a table on opening a case and blocks Run until they are fixed.
+
+### Fixed
+
+- Stale hints are cleared on line suggestion rows.
+- Tests run with a temporary HOME and GUI cases folder, and fail if the real cases folder gains entries.
+
 ## 0.4.1
 
 - Hourly import and export prices: `price_profile` and `export_price_profile` in `imports.csv` name columns of `profiles.csv`; a `<column>_<year>` column is used for that year when present. These columns are exempt from the capacity-factor check.
