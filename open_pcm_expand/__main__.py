@@ -96,6 +96,15 @@ def main():
         pr=mean_nodal_prices(A.prices_from) if A.prices_from else None
         for i,r in enumerate(rank_buses(Case(A.case),A.tech,prices=pr)[:A.top],1): print(f"{i}. bus {r['bus']} ({r['name']}) score {r['score']:.2f}: {r['reasons']}")
         return 0
+    if len(sys.argv)>1 and sys.argv[1]=='sweep':
+        a=argparse.ArgumentParser(prog='open-pcm-expand sweep',description='Rerun the expansion with the capex of one technology scaled.')
+        a.add_argument('case'); a.add_argument('--tech',required=True); a.add_argument('--scales',type=float,nargs='+',required=True)
+        a.add_argument('--year',type=int); a.add_argument('--years',type=int,nargs='+'); a.add_argument('--out'); a.add_argument('--threads',type=int,default=None)
+        A=a.parse_args(sys.argv[2:])
+        from .api import sweep
+        try: t=sweep(A.case,A.tech,A.scales,A.years or A.year,A.out,threads=A.threads)
+        except (FileNotFoundError,ValueError) as e: a.error(str(e))
+        print(t.to_string(index=False)); return 0
     if len(sys.argv)>1 and sys.argv[1]=='route':
         a=argparse.ArgumentParser(prog='open-pcm-expand route',description='Screening heuristic: suggest new lines between unconnected buses.')
         a.add_argument('case'); a.add_argument('--top',type=int,default=5)

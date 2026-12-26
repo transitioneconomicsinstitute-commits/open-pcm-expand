@@ -31,3 +31,15 @@ def test_to_excel_and_cli(tmp_path, monkeypatch):
     assert wb['Builds'].max_row == len(r.builds) + 1
     monkeypatch.setattr(sys, 'argv', ['open-pcm-expand', 'export-results', str(tmp_path / 'res'), '--out', str(tmp_path / 'b.xlsx')])
     assert main() == 0 and (tmp_path / 'b.xlsx').exists()
+
+def test_sweep(tmp_path, monkeypatch, capsys):
+    import sys, hashlib
+    monkeypatch.setenv('HOME', str(tmp_path))
+    f=os.path.join(CASE,'candidates_gen.csv'); h=hashlib.md5(open(f,'rb').read()).hexdigest()
+    t=X.sweep(CASE,'solar',[1.0,3.0],2027,out=tmp_path/'sw')
+    assert list(t['scale'])==[1.0,3.0] and {'tech_mw','total_mw','total_capex_musd'}<=set(t.columns)
+    assert t['tech_mw'].iloc[1]<=t['tech_mw'].iloc[0]
+    assert hashlib.md5(open(f,'rb').read()).hexdigest()==h
+    from open_pcm_expand.__main__ import main
+    monkeypatch.setattr(sys,'argv',['open-pcm-expand','sweep',CASE,'--tech','solar','--scales','1','--year','2027','--out',str(tmp_path/'sw2')])
+    assert main()==0 and 'tech_mw' in capsys.readouterr().out
