@@ -44,5 +44,5 @@ def test_summary_matches_table(server):
     assert r['summary'].startswith(f"{len(r['builds'])} builds") and r['out']
 
 def test_build_summary_totals(server):
-    st, r = post(server + '/api/run', dict(case='synthetic_4node', years=[2027]))
+    r = post(server + '/api/run', dict(case='synthetic_4node', years=[2027]))
     assert r['by_tech'] and abs(sum(x['MW'] for x in r['by_tech']) - r['total']['MW']) < 1
