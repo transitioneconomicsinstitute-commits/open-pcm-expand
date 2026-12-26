@@ -3,14 +3,21 @@ import os, json, tempfile
 from .expand import Case, expand_year, expand, expand_rolling
 from .export import export_to_pcm
 
+CB_LABELS={'capex':'Capital charge (present value)','fixed_om':'Fixed O&M','operations':'Operations'}
+
 class ExpandResult:
-    """Outcome of an expansion run: builds (list of dicts), years, case path, out folder (builds.csv and case_path.txt)."""
+    """Outcome of an expansion run: builds (list of dicts), years, case path, out folder (builds.csv and case_path.txt).
+    cost_breakdown (million USD): 'capex' is the annualised capital charge, i.e. the present value (at the base year) of
+    each build's annuity (overnight capex x capital recovery factor) over the plan years, NOT overnight capex;
+    'fixed_om' and 'operations' are present values too. 'overnight_capex' is the undiscounted sum of MW x capex per unit."""
     def __init__(s, df, years, case, out):
         s.df=df; s.builds=df.to_dict('records'); s.years=list(years); s.case=case; s.out=out
         c=df.attrs.get('cost'); s.cost_breakdown=None if not c else {k:round(c[k]/1e6,3) for k in ('capex','fixed_om','operations','total')}
         s.total_cost_musd=None if not c else s.cost_breakdown['total']
+        s.overnight_capex_musd=round(sum(build_costs(case,s.builds)),3)
+        if s.cost_breakdown is not None: s.cost_breakdown['overnight_capex']=s.overnight_capex_musd
     def summary(s):
-        tc=f' Total system cost {s.total_cost_musd:,.1f} million USD.' if s.total_cost_musd is not None else ''
+        tc=f' Overnight capex {s.overnight_capex_musd:,.1f} million USD. Total system cost (present value, incl. annualised capital charge {s.cost_breakdown["capex"]:,.1f}) {s.total_cost_musd:,.1f} million USD.' if s.total_cost_musd is not None else ''
         if not s.builds: return f'No builds chosen for {s.years[0]}-{s.years[-1]}.'+tc
         mw=sum(b.get('MW',0) or 0 for b in s.builds)
         return f"{len(s.builds)} builds, {mw:,.0f} MW, years {s.years[0]}-{s.years[-1]}.{tc} Results: {s.out}"
@@ -33,7 +40,7 @@ class ExpandResult:
             if x.get('kind')=='line' and x['name'] in ln: return f'{ln[x["name"]][0]}-{ln[x["name"]][1]}'
             return gn.get(x['name'])
         bd=pd.DataFrame([dict(year=x.get('year'),name=x.get('name'),technology=x.get('type'),bus=bus_of(x),MW=x.get('MW'),capex_musd=round(c,3)) for x,c in zip(b,cost)])
-        summ=pd.DataFrame([('Years',f"{s.years[0]}-{s.years[-1]}"),('Builds',len(b)),('Total MW',tot['MW']),('Total capex (million USD)',tot['capex_musd'])]+([('Total system cost (million USD)',s.total_cost_musd)]+[(f'  {k} (million USD)',v) for k,v in s.cost_breakdown.items() if k!='total'] if s.total_cost_musd is not None else [])+[('Case',s.case or ''),('Results folder',s.out)],columns=['Item','Value'])
+        summ=pd.DataFrame([('Years',f"{s.years[0]}-{s.years[-1]}"),('Builds',len(b)),('Total MW',tot['MW']),('Total overnight capex (million USD)',tot['capex_musd'])]+([('Total system cost (million USD)',s.total_cost_musd)]+[(f'  {CB_LABELS[k]} (million USD, present value)',v) for k,v in s.cost_breakdown.items() if k not in('total','overnight_capex')] if s.total_cost_musd is not None else [])+[('Case',s.case or ''),('Results folder',s.out)],columns=['Item','Value'])
         by=pd.DataFrame(rows,columns=['year','type','MW','capex_musd']).rename(columns={'type':'technology'})
         cand=[]
         for n,k in (('candidates_gen.csv','generator'),('candidates_lines.csv','line')):
@@ -72,7 +79,7 @@ def run(case, years=None, out=None, mode='rolling', basis='deterministic', threa
     else: b=expand_rolling(C,ys,basis,ckpt=os.path.join(out,'checkpoints'),threads=threads,log=lambda *a,**k:None)
     b.to_csv(os.path.join(out,'builds.csv'),index=False)
     if path: open(os.path.join(out,'case_path.txt'),'w').write(os.path.abspath(path))
-    if b.attrs.get('cost'): json.dump(b.attrs['cost'],open(os.path.join(out,'cost.json'),'w'))
+    if b.attrs.get('cost'): json.dump(dict(b.attrs['cost'],units='USD (not millions). capex = annualised capital charge (present value of annuities), not overnight capex; fixed_om, operations, total are present values'),open(os.path.join(out,'cost.json'),'w'))
     return ExpandResult(b,ys,path,out)
 
 

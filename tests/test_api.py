@@ -17,6 +17,10 @@ def test_format_summary(tmp_path):
     r=X.run(CASE,2027,tmp_path/'o')
     t=X.api.format_summary(r.builds,CASE)
     assert 'total' in t and 'capex' in t
+    assert 'Overnight capex' in r.summary() or r.total_cost_musd is None
+    if r.cost_breakdown:
+        assert r.cost_breakdown['overnight_capex']>0
+        import json; assert 'units' in json.load(open(os.path.join(r.out,'cost.json')))
 
 def test_to_excel_and_cli(tmp_path, monkeypatch):
     import pytest, sys
