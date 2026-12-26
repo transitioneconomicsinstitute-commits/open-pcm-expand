@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>open-pcm-expand map</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+body{font:14px system-ui,sans-serif;margin:0;color:#222;display:flex;flex-direction:column;height:100vh}
+header{padding:8px 12px;background:#f3f4f6;border-bottom:1px solid #d1d5db;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+input[type=text]{width:330px}main{flex:1;display:flex;min-height:0}#mapbox{flex:1;position:relative}#map,#svg{position:absolute;inset:0;width:100%;height:100%}
+aside{width:380px;overflow:auto;padding:10px;border-left:1px solid #d1d5db}table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px solid #e5e7eb;padding:2px 4px;text-align:left}
+#msg{color:#b91c1c}.sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:3px}#legend{font-size:12px;margin:6px 0}
+</style></head><body>
+<header><b>open-pcm-expand map</b>
+<label>Case <select id="ex"></select></label><input type="text" id="path" placeholder="or an absolute case folder path">
+<label>Years <input id="years" size="14" placeholder="e.g. 2027 2028 2029"></label>
+<button id="run">Run</button><label>Year <input type="range" id="yr" min="0" max="0" value="0"></label><b id="yrl"></b>
+<button id="exp" disabled>Export to open-pcm</button><span id="msg"></span></header>
+<main><div id="mapbox"><div id="map"></div><svg id="svg" style="display:none;background:#f8fafc"></svg></div>
+<aside><div id="legend"></div><div id="sum"></div><h4>Builds up to the selected year</h4><table id="tbl"></table><h4>Capex by year (million USD)</h4><svg id="chart" width="350" height="150"></svg></aside></main>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" onerror="window.NOGL=1"></script>
+<script>
+const COL={solar:'#f59e0b',wind:'#0ea5e9',thermal:'#6b7280',bess:'#8b5cf6',hydro:'#2563eb',line:'#dc2626'};
+const col=t=>COL[t]||'#16a34a',$=i=>document.getElementById(i);
+let NET=null,RES=null,RUN=null,map=null,mapReady=false;
+const j=async(u,b)=>{const r=await fetch(u,b?{method:'POST',body:JSON.stringify(b)}:{});const d=await r.json();if(!r.ok)throw new Error(d.error);return d};
+const msg=t=>$('msg').textContent=t||'';
+const caseName=()=>$('path').value.trim()||$('ex').value;
+async function init(){const e=await j('/api/examples');$('ex').innerHTML=e.examples.map(n=>`<option>${n}</option>`).join('');$('ex').value=e.default;
+ $('legend').innerHTML=Object.keys(COL).map(t=>`<span class="sw" style="background:${COL[t]}"></span>${t} `).join('')+'<br>circle size = MW; dashed = new line';await load()}
+async function load(){try{msg();NET=await j('/api/network?case='+encodeURIComponent(caseName()));RES=null;RUN=null;$('exp').disabled=true;$('yr').max=0;draw()}catch(e){msg(e.message)}}
+async function run(){try{msg('running...');const ys=$('years').value.split(/[ ,]+/).filter(Boolean).map(Number);
+ RES=await j('/api/run',{case:caseName(),years:ys.length?ys:null});RUN=RES.run;$('yr').max=RES.years.length-1;$('yr').value=RES.years.length-1;$('exp').disabled=false;msg();$('sum').textContent=RES.summary;draw()}catch(e){msg(e.message)}}
+async function exp(){try{const s=await j('/api/export',{run:RUN});msg(`exported to ${s.out}: ${s.generators} generators, ${s.lines} lines`)}catch(e){msg(e.message)}}
+const sel=()=>RES?RES.years[+$('yr').value]:null;
+function visible(){const y=sel();if(!RES)return{g:[],l:[],t:[]};const f=x=>x.properties.year<=y;
+ return{g:RES.generators.features.filter(f),l:RES.lines.features.filter(f),t:RES.builds.filter(b=>b.year<=y)}}
+function draw(){const y=sel();$('yrl').textContent=y||'';const v=visible();table(v.t);chart();
+ if(window.NOGL||!window.maplibregl||!NET.geo)svg(v);else gl(v)}
+function table(t){$('tbl').innerHTML='<tr><th>Year</th><th>Name</th><th>Type</th><th>MW</th></tr>'+t.map(b=>`<tr><td>${b.year}</td><td>${b.name}</td><td>${b.type}</td><td>${b.MW.toLocaleString()}</td></tr>`).join('')}
+function chart(){const s=$('chart');if(!RES||!RES.capex_musd_by_year.length){s.innerHTML='';return}const d=RES.capex_musd_by_year,m=Math.max(...d.map(x=>x.capex_musd))||1,w=330/d.length;
+ s.innerHTML=d.map((x,i)=>{const h=110*x.capex_musd/m;return`<rect x="${10+i*w}" y="${120-h}" width="${w*.8}" height="${h}" fill="${x.year<=sel()?'#2563eb':'#cbd5e1'}"/><text x="${10+i*w}" y="135" font-size="10">${x.year}</text><text x="${10+i*w}" y="${116-h}" font-size="9">${x.capex_musd.toFixed(0)}</text>`}).join('')}
+function svg(v){$('map').style.display='none';const s=$('svg');s.style.display='block';const W=s.clientWidth||700,H=s.clientHeight||500;
+ const all=NET.buses.features.map(f=>f.geometry.coordinates);const xs=all.map(a=>a[0]),ys=all.map(a=>a[1]);const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+ const sc=0.8*Math.min(W/((x1-x0)||1),H/((y1-y0)||1)),P=c=>[W/2+(c[0]-(x0+x1)/2)*sc,H/2-(c[1]-(y0+y1)/2)*sc];let o='';
+ const L=(f,st)=>{const a=P(f.geometry.coordinates[0]),b=P(f.geometry.coordinates[1]);return`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" ${st}><title>${f.properties.name}</title></line>`};
+ NET.lines.features.forEach(f=>o+=L(f,'stroke="#64748b" stroke-width="2"'));
+ NET.candidate_lines.features.forEach(f=>o+=L(f,'stroke="#e5e7eb" stroke-width="1" stroke-dasharray="2 4"'));
+ v.l.forEach(f=>o+=L(f,'stroke="#dc2626" stroke-width="3" stroke-dasharray="7 4"'));
+ NET.buses.features.forEach(f=>{const p=P(f.geometry.coordinates);o+=`<rect x="${p[0]-5}" y="${p[1]-5}" width="10" height="10" fill="#111"><title>${f.properties.name}: peak ${f.properties.peak_MW} MW</title></rect><text x="${p[0]+8}" y="${p[1]-8}" font-size="12">${f.properties.name}</text>`});
+ v.g.forEach(f=>{const p=P(f.geometry.coordinates);o+=`<circle cx="${p[0]}" cy="${p[1]}" r="${4+Math.sqrt(f.properties.MW)*.5}" fill="${col(f.properties.type)}" fill-opacity=".75"><title>${f.properties.name} ${f.properties.year}: ${f.properties.MW} MW</title></circle>`});
+ s.innerHTML=o}
+function gl(v){$('svg').style.display='none';$('map').style.display='block';const fc=f=>({type:'FeatureCollection',features:f});
+ const set=()=>{const S=(id,d)=>map.getSource(id).setData(d);S('lines',NET.lines);S('cand',NET.candidate_lines);S('buses',NET.buses);S('nl',fc(v.l));S('gens',fc(v.g))};
+ if(map){set();return}
+ const c=NET.buses.features.map(f=>f.geometry.coordinates);const b=c.reduce((a,p)=>[[Math.min(a[0][0],p[0]),Math.min(a[0][1],p[1])],[Math.max(a[1][0],p[0]),Math.max(a[1][1],p[1])]],[[c[0][0],c[0][1]],[c[0][0],c[0][1]]]);
+ map=new maplibregl.Map({container:'map',style:{version:8,sources:{o:{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,maxzoom:19,attribution:'(c) OpenStreetMap contributors'}},layers:[{id:'o',type:'raster',source:'o'}]},bounds:b,fitBoundsOptions:{padding:80}});
+ map.on('error',e=>{if(!mapReady&&e.error&&/Failed|Network/i.test(String(e.error.message))){/* tiles missing: the network still draws on a blank background */}});
+ map.on('load',()=>{mapReady=true;const E={type:'FeatureCollection',features:[]};['lines','cand','buses','nl','gens'].forEach(i=>map.addSource(i,{type:'geojson',data:E}));
+  map.addLayer({id:'lines',type:'line',source:'lines',paint:{'line-color':'#64748b','line-width':2}});
+  map.addLayer({id:'cand',type:'line',source:'cand',paint:{'line-color':'#9ca3af','line-width':1,'line-dasharray':[1,3]}});
+  map.addLayer({id:'nl',type:'line',source:'nl',paint:{'line-color':'#dc2626','line-width':3,'line-dasharray':[2,1.5]}});
+  map.addLayer({id:'buses',type:'circle',source:'buses',paint:{'circle-radius':6,'circle-color':'#111'}});
+  map.addLayer({id:'gens',type:'circle',source:'gens',paint:{'circle-radius':['+',4,['*',.5,['sqrt',['get','MW']]]],'circle-opacity':.75,'circle-color':['match',['get','type'],'solar',COL.solar,'wind',COL.wind,'thermal',COL.thermal,'bess',COL.bess,'hydro',COL.hydro,'#16a34a']}});
+  map.on('click','gens',e=>new maplibregl.Popup().setLngLat(e.lngLat).setText(e.features[0].properties.name+' '+e.features[0].properties.MW+' MW').addTo(map));set()})}
+$('run').onclick=run;$('exp').onclick=exp;$('yr').oninput=draw;$('ex').onchange=()=>{$('path').value='';load()};$('path').onchange=load;init();
+</script></body></html>
