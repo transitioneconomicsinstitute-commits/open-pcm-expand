@@ -66,3 +66,17 @@ def test_check_json(tmp_path):
     r=cli('check',f,'--json'); assert r.returncode==1
     rows=json.loads(r.stdout); assert rows[0]['file']=='candidates_gen.csv' and rows[0]['row']==2 and rows[0]['column']=='node' and rows[0]['fix']
     g=str(tmp_path/'ok'); cli('new',g); r=cli('check',g,'--json'); assert r.returncode==0 and json.loads(r.stdout)==[]
+
+
+def test_run_prints_next_steps_with_real_folder(monkeypatch,capsys,tmp_path):
+    import pandas as pd, sys
+    from open_pcm_expand import __main__ as m
+    case=tmp_path/'case'; case.mkdir(); out=tmp_path/'my run'
+    monkeypatch.setattr(m,'expand_year',lambda *a,**k: pd.DataFrame())
+    monkeypatch.setattr(m,'Case',lambda p: None)
+    monkeypatch.setattr('open_pcm_expand.api.format_summary',lambda *a: 'SUMMARY')
+    monkeypatch.setattr(sys,'argv',['open-pcm-expand',str(case),str(out),'--year','2027'])
+    m.main(); o=capsys.readouterr().out
+    assert o.index('SUMMARY')<o.index('Next steps:')
+    q="'"+str(out)+"'"
+    assert f'export-results {q}' in o and f'compare {q} OTHER_RUN_FOLDER' in o and f'export-to-pcm {q} ' in o
