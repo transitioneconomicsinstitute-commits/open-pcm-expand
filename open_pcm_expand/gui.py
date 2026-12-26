@@ -270,6 +270,33 @@ def list_runs(case):
                         if r.case and Path(r.case).resolve() == p and not (r.out and str(Path(r.out).resolve()) in saved)]
     return dict(runs=out)
 
+def saved_runs():
+    """Every saved run of the user's cases (CASES_DIR) and of cases that left runs under CASES_DIR/results, newest first, for `open-pcm-expand runs`.
+    Rows: date, case, years, total_cost_musd, folder. Uses list_runs and results_root for what counts as a run."""
+    cases = {}
+    if CASES_DIR.is_dir():
+        for d in CASES_DIR.iterdir():
+            if (d / 'nodes.csv').is_file(): cases[d.resolve()] = 1
+        for f in CASES_DIR.glob('results/*/*/case_path.txt'):
+            try: q = Path(f.read_text(encoding='utf-8').strip()).resolve()
+            except OSError: continue
+            if (q / 'nodes.csv').is_file(): cases[q] = 1
+    rows = []
+    for p in cases:
+        root = results_root(p)
+        for r in list_runs(str(p))['runs']:
+            if not r['id'].startswith('dir:'): continue
+            d = root / r['label']
+            try: when = datetime.datetime.strptime(r['label'][:15], '%Y%m%d-%H%M%S')
+            except ValueError: when = datetime.datetime.fromtimestamp(d.stat().st_mtime)
+            try: ys = pd.read_csv(d / 'builds.csv', encoding='utf-8')['year'].dropna().astype(int)
+            except Exception: ys = []
+            yrs = '-' if len(ys) == 0 else (str(ys.min()) if ys.min() == ys.max() else f'{ys.min()}-{ys.max()}')
+            try: cost = round(json.loads((d / 'cost.json').read_text(encoding='utf-8'))['total'] / 1e6, 3)
+            except Exception: cost = None
+            rows.append(dict(date=when.strftime('%Y-%m-%d %H:%M:%S'), case=p.name, years=yrs, total_cost_musd=cost, folder=str(d)))
+    return sorted(rows, key=lambda x: x['date'], reverse=True)
+
 def _run_folder(case, rid):
     """Folder of a run id. A dir: id is a name under <case>/results and must stay inside it (ValueError if it escapes)."""
     kind, _, name = str(rid or '').partition(':')
