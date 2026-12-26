@@ -4,12 +4,102 @@ OPEN-PCM Expand finds least-cost builds of new generators, 4-hour batteries and 
 
 It is built on [OPEN-PCM](https://github.com/transitioneconomicsinstitute-commits/open-pcm), which supplies the case reader, calendar and LP builder.
 
-## Quick start
+## Install
+
+Python 3.9 or later (the commands below were run on 3.12).
 
 ```
-open-pcm-expand demo out    # one command: expands the bundled synthetic example, writes out/builds.csv
-open-pcm-expand new mycase     # start a case folder; then: open-pcm-expand check mycase
-open-pcm-expand export-to-pcm out pcm_case   # a case open-pcm can dispatch (open-pcm pcm_case OUT --year 2027)
+pip install -e ../open-pcm       # OPEN-PCM core, from a checkout next to this one
+pip install -e ".[excel]"        # add ,test for the tests
+```
+
+The `excel` extra is only needed for `export-results` and `.to_excel()`.
+
+## Quick start (demo)
+
+```
+open-pcm-expand demo out
+```
+
+This expands the bundled synthetic four-node case for 2027 and prints the builds by technology. It writes `out/builds.csv` (`year,name,kind,type,MW`) and `out/case_path.txt`. The data are invented. Check the plan with a dispatch run:
+
+```
+open-pcm-expand dispatch out --hours 48
+```
+
+## Your own case
+
+```
+open-pcm-expand new mycase            # copy of the synthetic example to edit (--empty gives headers only)
+open-pcm-expand check mycase          # prints "ok" or what is wrong with the files
+open-pcm-expand mycase out --year 2027
+open-pcm-expand mycase out --years 2028 2030 2032 --mode rolling --pcm
+```
+
+Edit the CSV files in `mycase` (see [Case format](#case-format)). `--mode` is `rolling` or `foresight`, `--basis` picks a scenario basis, `--pcm` adds a chronological full-year check of the last year, and `--threads` limits HiGHS threads.
+
+## Map app tour
+
+```
+open-pcm-expand gui            # or open-pcm-expand-gui; --port 8761 by default, --no-browser to skip opening a tab
+```
+
+It serves one page at http://127.0.0.1:8761/ on the loopback interface only. The map uses MapLibre with OpenStreetMap tiles loaded from the internet. Offline, or when `nodes.csv` has no `lat` and `lon`, the buses are drawn as a plain SVG diagram.
+
+- Case and run panel: choose a case folder (default the bundled example) or paste an absolute path, enter years and press Run.
+- Map: buses, existing lines, built generators (sized by MW, coloured by technology) and new lines (dashed). A year slider shows cumulative builds up to that year.
+- Candidate editing: add, change or remove candidate generators and lines from the page before a run.
+- Siting panel: ranks buses for a new unit of a chosen technology, using the same heuristic as `site`.
+- Line suggestions: proposes lines between unconnected buses, using the same heuristic as `route`.
+- Results: a builds table and a capex chart beside the map, and an "Export to open-pcm" button that writes a case for open-pcm (default folder `~/open_pcm_expand_export/RUN`).
+
+## Screening tools
+
+`site` and `route` are heuristics for a first look. They do not solve the system and do not replace an expansion run.
+
+```
+open-pcm-expand site --tech solar mycase --top 3    # --tech: solar, wind, thermal or bess
+open-pcm-expand route mycase --top 3
+```
+
+`site` ranks buses for a new unit of the chosen technology, with a score and the reasons (capacity factor, local peak load against existing capacity, connected lines). `route` suggests new lines between unconnected buses, with length, reactance and the net position of each end.
+
+## Python API
+
+```python
+import open_pcm_expand
+
+r = open_pcm_expand.run("mycase", years=[2027, 2028], out="plan")
+print(r.summary())            # e.g. "14 builds, 1,627 MW, years 2027-2028. Results: plan"
+for b in r.builds:            # list of dicts: year, name, kind, type, MW, basis
+    print(b)
+r.dispatch                    # method: chronological dispatch of the builds
+r.to_pcm("plan_case")         # a case that open-pcm can run
+r.to_excel("plan.xlsx")       # needs the excel extra
+```
+
+`run` uses the same expansion calls as the command line. `years` may be one year or a list.
+
+## Export
+
+To open-pcm:
+
+```
+open-pcm-expand export-to-pcm out pcm_case          # --case BASE_CASE, --year Y (only builds up to Y)
+open-pcm pcm_case OUT --year 2027
+```
+
+To Excel:
+
+```
+open-pcm-expand export-results out --out out/results.xlsx
+```
+
+Without `--out` the workbook is `results.xlsx` in the results folder.
+
+## More runs
+
+```
 python -m open_pcm_expand open_pcm_expand/examples/synthetic_4node out --year 2027
 python -m open_pcm_expand open_pcm_expand/examples/synthetic_4node out --years 2028 2030 2032 --mode rolling --pcm
 python -m open_pcm_expand open_pcm_expand/examples/synthetic_4node out --years 2028 2030 2032 --mode foresight --basis stochastic
@@ -80,34 +170,6 @@ RUN_GUROBI_TESTS=1 python -m pytest -q tests/test_gurobi.py
 - The water balance is monthly. Reservoir levels are not tracked hour by hour inside the PCM, which follows monthly energy from `hydro_plan()`.
 - No wheeling charges or reserve sharing between zones.
 - Representative days are fixed or peak and median days plus stress days. They are not clustered.
-
-## Install
-
-```
-pip install -e ../open-pcm
-pip install -e .[test]
-```
-
-## Use from Python
-
-```python
-import open_pcm_expand
-
-r = open_pcm_expand.run("my_case", years=[2027, 2028], out="plan")
-print(r.summary())            # number of builds, MW, years
-for b in r.builds:            # list of dicts, one per build
-    print(b)
-r.to_pcm("plan_case")         # writes a case that open-pcm can run
-# then: open_pcm.run_case("plan_case", year=2028)
-```
-
-`run` uses the same expansion calls as the command line. `years` may be one year or a list.
-
-## Map interface
-
-`open-pcm-expand gui` (or `open-pcm-expand-gui`) starts a local page at http://127.0.0.1:8761/ (loopback only, stdlib server, one HTML file). Pick a case folder (default: the bundled example) or paste an absolute path, optionally enter years, and press Run. The map shows buses, existing lines, built generators (sized by MW, coloured by technology) and new lines (dashed). A year slider shows the cumulative builds up to that year, with a builds table and a capex chart beside the map, and an "Export to open-pcm" button writes a case for open-pcm (default folder `~/open_pcm_expand_export/RUN`).
-
-`nodes.csv` takes optional `lat` and `lon` columns (the bundled synthetic example has invented ones). Without them the buses are laid out on a circle and drawn as a plain SVG diagram. MapLibre GL and the light basemap load from a CDN; offline, the page falls back to the same SVG drawing. The page calls `open_pcm_expand.run` and `.to_pcm`.
 
 ## Example data
 
