@@ -265,3 +265,12 @@ def test_non_ascii_case_round_trip(tmp_path):
     (d / 'case.json').write_text(json.dumps(cfg, ensure_ascii=False), encoding='utf-8')
     names = [f['properties']['name'] for f in gui.network(str(d))['buses']['features']]
     assert 'Zürich–Ost' in names
+
+
+def test_page_narrow_layout(server):
+    import re
+    h = urllib.request.urlopen(server + '/').read().decode()
+    assert '@media (max-width:600px)' in h and 'name="viewport"' in h
+    n = len(re.findall(r'<table', h))
+    wrapped = len(re.findall(r'<div class="tw" tabindex="0" role="region" aria-label="[^"]+"><table', h))
+    assert n and n == wrapped
