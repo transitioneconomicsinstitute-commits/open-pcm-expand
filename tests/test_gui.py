@@ -156,7 +156,7 @@ def test_cost_breakdown_and_sweep(server, tmp_path, monkeypatch):
     import time
     monkeypatch.setenv('HOME', str(tmp_path))
     r = post(server + '/api/run', dict(case='synthetic_4node', years=[2027]))
-    assert 'cost_breakdown' in r
+    assert 'cost_breakdown' in r and (r['cost_breakdown'] is None or r['cost_breakdown']['overnight_capex'] > 0)
     with pytest.raises(urllib.error.HTTPError) as e: post(server + '/api/sweep', dict(case='synthetic_4node', tech='coal', scales=[1]))
     assert e.value.code == 400
     gate = threading.Event()
