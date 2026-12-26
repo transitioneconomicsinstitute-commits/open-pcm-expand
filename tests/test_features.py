@@ -1,7 +1,7 @@
 import os, numpy as np, pandas as pd, pytest
 import open_pcm_expand as P
 from open_pcm_expand import engine as E
-CASE=os.path.join(os.path.dirname(__file__),'..','examples','synthetic_4node')
+CASE=os.path.join(os.path.dirname(__file__),'..','open_pcm_expand','examples','synthetic_4node')
 Q=lambda s:None
 
 @pytest.fixture(scope='module')

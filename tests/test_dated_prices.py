@@ -4,7 +4,7 @@ import numpy as np, pandas as pd, pytest
 import open_pcm_expand as P
 from open_pcm_expand import engine as E
 
-CASE=os.path.join(os.path.dirname(__file__),'..','examples','synthetic_4node')
+CASE=os.path.join(os.path.dirname(__file__),'..','open_pcm_expand','examples','synthetic_4node')
 Q=lambda s:None
 H_JAN=np.arange(14*24,14*24+2)   # 15 January
 H_FEB=np.arange(45*24,45*24+2)   # 15 February

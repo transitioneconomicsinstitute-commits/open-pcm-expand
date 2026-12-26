@@ -10,9 +10,9 @@ It is built on [OPEN-PCM](https://github.com/transitioneconomicsinstitute-commit
 open-pcm-expand demo out    # one command: expands the bundled synthetic example, writes out/builds.csv
 open-pcm-expand new mycase     # start a case folder; then: open-pcm-expand check mycase
 open-pcm-expand export-to-pcm out pcm_case   # a case open-pcm can dispatch (open-pcm pcm_case OUT --year 2027)
-python -m open_pcm_expand examples/synthetic_4node out --year 2027
-python -m open_pcm_expand examples/synthetic_4node out --years 2028 2030 2032 --mode rolling --pcm
-python -m open_pcm_expand examples/synthetic_4node out --years 2028 2030 2032 --mode foresight --basis stochastic
+python -m open_pcm_expand open_pcm_expand/examples/synthetic_4node out --year 2027
+python -m open_pcm_expand open_pcm_expand/examples/synthetic_4node out --years 2028 2030 2032 --mode rolling --pcm
+python -m open_pcm_expand open_pcm_expand/examples/synthetic_4node out --years 2028 2030 2032 --mode foresight --basis stochastic
 ```
 
 This writes `out/builds.csv` (`year,name,kind,type,MW[,basis]`). With `--pcm` it also writes `pcm_<year>_{price,gen,use,flows,storage}.csv` for the last year.
@@ -21,7 +21,7 @@ From Python:
 
 ```python
 import open_pcm_expand as ge
-case = ge.Case('examples/synthetic_4node')
+case = ge.Case('open_pcm_expand/examples/synthetic_4node')
 b = ge.expand_rolling(case, ge.rolling_years(2028, 2032), ckpt='ckpt')
 res = ge.pcm(case, 2032, ge.cum_builds(b, 2032))
 ```
@@ -29,12 +29,12 @@ res = ge.pcm(case, 2032, ge.cum_builds(b, 2032))
 Two-stage run on the synthetic cascade:
 
 ```
-python -m open_pcm_expand two-stage examples/cascade_zonal examples/cascade_nodal out_ts \
+python -m open_pcm_expand two-stage open_pcm_expand/examples/cascade_zonal open_pcm_expand/examples/cascade_nodal out_ts \
     --years1 2032 2037 2042 2052 --years2 2032 2037 2042 2052 --pcm-years 2037 2052 --tail 20 --max-iter 1
 ```
 
 ```python
-r = ge.two_stage(ge.Case('examples/cascade_zonal'), ge.Case('examples/cascade_nodal'),
+r = ge.two_stage(ge.Case('open_pcm_expand/examples/cascade_zonal'), ge.Case('open_pcm_expand/examples/cascade_nodal'),
                  years1=[2032, 2037, 2042, 2052, 2062, 2077], years2=[2032, 2037, 2042, 2052],
                  pcm_years=[2037, 2052], tail=20, out='out_ts')
 r['fixed_hydro']; r['stage2']; r['pcm_summary']; r['gap']; r['cost1']; r['cost2']
@@ -111,9 +111,9 @@ r.to_pcm("plan_case")         # writes a case that open-pcm can run
 
 ## Example data
 
-`examples/synthetic_4node` is a **synthetic** four-node system made by `scripts/make_synthetic_case.py` (seed 42). It includes candidate plants, two 4h BESS candidates, two candidate lines, 4 %/yr demand growth and a three-scenario `stochastic` basis. All the numbers are invented for testing and do not describe any real power system. With these inputs the deterministic rolling plan builds solar, wind, CCGT and both lines but no batteries. The stochastic perfect-foresight plan also adds about 62 MW of 4h BESS at node 4 in 2032.
+`open_pcm_expand/examples/synthetic_4node` is a **synthetic** four-node system made by `scripts/make_synthetic_case.py` (seed 42). It includes candidate plants, two 4h BESS candidates, two candidate lines, 4 %/yr demand growth and a three-scenario `stochastic` basis. All the numbers are invented for testing and do not describe any real power system. With these inputs the deterministic rolling plan builds solar, wind, CCGT and both lines but no batteries. The stochastic perfect-foresight plan also adds about 62 MW of 4h BESS at node 4 in 2032.
 
-`examples/cascade_zonal` and `examples/cascade_nodal` are a **synthetic** river cascade made by `scripts/make_cascade_case.py`. Three sites sit on one river. The top site carries a 900 hm3 reservoir that exists only if `hydro_top` is built, and the middle site has two exclusive options (70 MW or 110 MW). An existing 60 MW plant sits at the bottom, and HFO and diesel units retire during the horizon. The nodal version has seven buses, two of them new and reachable only by candidate lines costed per km. The numbers are invented and do not describe Liberia or any other real system.
+`open_pcm_expand/examples/cascade_zonal` and `open_pcm_expand/examples/cascade_nodal` are a **synthetic** river cascade made by `scripts/make_cascade_case.py`. Three sites sit on one river. The top site carries a 900 hm3 reservoir that exists only if `hydro_top` is built, and the middle site has two exclusive options (70 MW or 110 MW). An existing 60 MW plant sits at the bottom, and HFO and diesel units retire during the horizon. The nodal version has seven buses, two of them new and reachable only by candidate lines costed per km. The numbers are invented and do not describe Liberia or any other real system.
 
 ## Case format
 
