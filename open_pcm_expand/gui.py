@@ -285,6 +285,8 @@ def compare_runs(case, a, b):
     t = api.compare_plans(_run_folder(case, a), _run_folder(case, b))
     return t.astype(object).where(t.notna(), None)
 
+from .errors import explain_error
+
 SWEEP = dict(state='idle')   # capex sweep: one at a time, run in a background thread
 
 def _sweep_worker(case, tech, scales):
@@ -293,7 +295,7 @@ def _sweep_worker(case, tech, scales):
         rows = [{k: (None if isinstance(v, float) and not math.isfinite(v) else v) for k, v in r.items()} for r in df.to_dict('records')]
         res = dict(state='done', tech=tech, rows=rows)
     except Exception as e:
-        res = dict(state='error', error=str(e))
+        res = dict(state='error', error=str(e), help=explain_error(e)['help'])
     with _lock: SWEEP.clear(); SWEEP.update(res)
 
 def start_sweep(body):
@@ -334,9 +336,9 @@ class Handler(BaseHTTPRequestHandler):
     def _guard(self, fn):
         try: self._send(200, json.dumps(fn(), allow_nan=False))
         except Busy as e: self._send(409, json.dumps(dict(error=str(e))))
-        except (ValueError, KeyError, json.JSONDecodeError, FileExistsError, FileNotFoundError) as e: self._send(400, json.dumps(dict(error=str(e))))
+        except (ValueError, KeyError, json.JSONDecodeError, FileExistsError, FileNotFoundError) as e: self._send(400, json.dumps(dict(error=str(e), help=explain_error(e)['help'])))
         except Exception:
-            import traceback; traceback.print_exc(); self._send(500, json.dumps(dict(error='the request failed; see the server window')))
+            import traceback; traceback.print_exc(); self._send(500, json.dumps(dict(error='the request failed; see the server window', help=explain_error(sys.exc_info()[1])['help'])))
     def do_GET(self):
         u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path in ('/', '/index.html'): return self._send(200, PAGE.read_text(encoding='utf-8'), 'text/html; charset=utf-8')

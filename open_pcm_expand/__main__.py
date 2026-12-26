@@ -1,3 +1,4 @@
+import os
 """Command line:
   python -m open_pcm_expand CASE_DIR OUT_DIR --year Y | --years Y1 Y2 ... [--mode foresight|rolling] [--basis B] [--pcm]
   open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | export-to-pcm RESULT OUT [--case CASE] [--year Y] | export-results CASE_OR_RESULT [--out F.xlsx] | compare A B [--csv OUT] | dispatch RESULT [--year Y] [--hours N] | site CASE --tech solar|wind|thermal|bess
@@ -113,6 +114,13 @@ def next_steps(folder):
         '                          then: open-pcm PCM_CASE_FOLDER OUT --year Y')
 
 def main():
+    try: return _main()
+    except Exception as e:
+        if os.environ.get('OPEN_PCM_EXPAND_DEBUG'): raise
+        from .errors import explain_error
+        x=explain_error(e); print(f'error: {x["detail"]}',file=sys.stderr); print(f'Hint: {x["help"]} (set OPEN_PCM_EXPAND_DEBUG=1 for the full traceback)',file=sys.stderr); return 1
+
+def _main():
     if len(sys.argv)>1 and sys.argv[1]=='gui':
         from .gui import main as gui_main; return gui_main(sys.argv[2:])
     if len(sys.argv)>1 and sys.argv[1] in ('new','check','export-to-pcm','dispatch','export-results'): return main_new_check_export(sys.argv[1],sys.argv[2:])
