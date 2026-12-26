@@ -94,6 +94,15 @@ def new_case(folder,empty=False):
         open(os.path.join(folder,'candidates_gen.csv'),'w').write('name,node,type,capex_usd_kw,life,max_mw,profile,heat_rate,fuel_usd_mmbtu,vom,energy_hours,rte\n')
         open(os.path.join(folder,'candidates_lines.csv'),'w').write('name,from,to,max_mw,x_pu,capex_usd_mw,life\n')
 
+def next_steps(folder):
+    import shlex
+    q=shlex.quote(folder)
+    return ('\nNext steps:\n'
+        f'  Export to Excel:        open-pcm-expand export-results {q}\n'
+        f'  Compare with another:   open-pcm-expand compare {q} OTHER_RUN_FOLDER\n'
+        f'  Hand to open-pcm:       open-pcm-expand export-to-pcm {q} PCM_CASE_FOLDER\n'
+        '                          then: open-pcm PCM_CASE_FOLDER OUT --year Y')
+
 def main():
     if len(sys.argv)>1 and sys.argv[1]=='gui':
         from .gui import main as gui_main; return gui_main(sys.argv[2:])
@@ -163,6 +172,7 @@ def main():
             if k!='state': v.to_csv(os.path.join(A.out,f'pcm_{y}_{k}.csv'),index=False)
     from .api import format_summary
     print(format_summary(b.to_dict('records'),A.case)); print(f'results: {A.out}')
+    print(next_steps(A.out))
 
 if __name__=='__main__':
     sys.exit(main())
