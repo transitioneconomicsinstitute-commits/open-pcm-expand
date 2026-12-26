@@ -102,3 +102,28 @@ def format_summary(builds, case=None):
     if not rows: return 'No builds chosen.'
     L=[f"{'year':>6} {'technology':<12} {'MW':>10} {'capex $M':>10}"]+[f"{r['year']:>6} {r['type']:<12} {r['MW']:>10,.1f} {r['capex_musd']:>10,.1f}" for r in rows]
     L.append(f"{'total':>6} {'':<12} {tot['MW']:>10,.1f} {tot['capex_musd']:>10,.1f}"); return '\n'.join(L)
+
+
+def sweep(case, tech, scales, years=None, out=None, mode='rolling', basis='deterministic', threads=None):
+    """Rerun the expansion with candidate capex (candidates_gen.csv capex_usd_kw) of one technology (the type column) scaled.
+    Works on a temporary copy of the case; the original is untouched. Returns a pandas table with one row per scale:
+    scale, tech_mw, total_mw, total_capex_musd (capex at the scaled prices). Objective values are not exposed by run, so none is reported."""
+    import shutil, pandas as pd
+    path=os.fspath(case)
+    if not os.path.isdir(path): raise FileNotFoundError(f'case folder not found: {path}')
+    f='candidates_gen.csv'
+    cg=pd.read_csv(os.path.join(path,f)) if os.path.isfile(os.path.join(path,f)) else pd.DataFrame()
+    if 'capex_usd_kw' not in cg.columns or tech not in set(cg['type']): raise ValueError(f'no candidate units of type {tech!r} with capex_usd_kw in {f}')
+    out=os.fspath(out) if out is not None else tempfile.mkdtemp(prefix='open_pcm_sweep_')
+    rows=[]
+    for k in scales:
+        tmp=tempfile.mkdtemp(prefix='open_pcm_sweep_case_')
+        try:
+            cp=os.path.join(tmp,'case'); shutil.copytree(path,cp)
+            d=pd.read_csv(os.path.join(cp,f)); d.loc[d['type']==tech,'capex_usd_kw']*=float(k); d.to_csv(os.path.join(cp,f),index=False)
+            r=run(cp,years,os.path.join(out,f'scale_{k:g}'),mode,basis,threads)
+            c=build_costs(cp,r.builds)
+            rows.append(dict(scale=float(k),tech_mw=round(sum(b['MW'] for b in r.builds if b.get('type')==tech),1),
+                             total_mw=round(sum(b['MW'] for b in r.builds),1),total_capex_musd=round(sum(c),1)))
+        finally: shutil.rmtree(tmp,ignore_errors=True)
+    return pd.DataFrame(rows,columns=['scale','tech_mw','total_mw','total_capex_musd'])
