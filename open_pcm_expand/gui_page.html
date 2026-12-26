@@ -25,7 +25,7 @@ const msg=t=>$('msg').textContent=t||'';
 const caseName=()=>$('path').value.trim()||$('ex').value;
 async function init(){$('st').onchange=siting;const e=await j('/api/examples');$('ex').innerHTML=e.examples.map(n=>`<option>${n}</option>`).join('');$('ex').value=e.default;
  $('legend').innerHTML=Object.keys(COL).map(t=>`<span class="sw" style="background:${COL[t]}"></span>${t} `).join('')+'<br>circle size = MW; dashed = new line; hollow circle = candidate generator; dotted = candidate line; magenta = added by you';await load()}
-async function load(){try{msg();NET=await j('/api/network?case='+encodeURIComponent(caseName()));SITE=null;RES=null;RUN=null;$('exp').disabled=true;$('dsp').disabled=true;$('yr').max=0;draw()}catch(e){msg(e.message)}}
+async function load(){try{msg();NET=await j('/api/network?case='+encodeURIComponent(caseName()));SITE=null;RES=null;RUN=null;$('exp').disabled=true;$('dsp').disabled=true;$('yr').max=0;draw();siting()}catch(e){msg(e.message)}}
 async function run(){try{msg('running...');const ys=$('years').value.split(/[ ,]+/).filter(Boolean).map(Number);
  RES=await j('/api/run',{case:caseName(),years:ys.length?ys:null});RUN=RES.run;$('yr').max=RES.years.length-1;$('yr').value=RES.years.length-1;$('exp').disabled=false;$('dsp').disabled=false;$('dres').textContent='';msg();$('sum').innerHTML=RES.summary+' Results: <code>'+RES.out.split('/').pop()+'</code> <button id="cp">Copy path</button>';$('cp').onclick=()=>{navigator.clipboard.writeText(RES.out);$('cp').textContent='Copied'};draw()}catch(e){msg(e.message)}}
 async function dsp(){try{msg('dispatching (first 48 hours)...');const s=await j('/api/dispatch',{run:RUN,hours:48});msg();$('dres').innerHTML=` mean price ${s.mean_price.toFixed(2)} USD/MWh, unserved ${s.unserved_mwh.toFixed(1)} MWh <a href="${s.report}" target="_blank">open-pcm report</a>`}catch(e){msg(e.message)}}
@@ -81,7 +81,7 @@ function lineForm(a,b){const L=km(a,b);formShow(`<b>Line ${a.properties.name} to
 const ramp=s=>{const a=[219,234,254],b=[30,58,138];return 'rgb('+a.map((x,i)=>Math.round(x+(b[i]-x)*s)).join(',')+')'};
 async function siting(){try{if(!NET)return;const d=await j('/api/siting?case='+encodeURIComponent(caseName())+'&tech='+$('st').value);SITE=d;const m={};d.ranking.forEach(r=>m[r.bus]=r.score);
  NET.buses.features.forEach(f=>{f.properties.score=m[f.properties.id]});draw();
- $('sitet').innerHTML='<tr><th>Bus</th><th>Score</th><th>Why</th></tr>'+d.ranking.slice(0,10).map(r=>`<tr data-b="${r.bus}" style="cursor:pointer"><td><span class="sw" style="background:${ramp(r.score)}"></span>${r.name}</td><td>${r.score.toFixed(2)}</td><td>${(r.reasons||[]).join('; ')}</td></tr>`).join('');
+ $('sitet').innerHTML='<tr><th>Bus</th><th>Score</th><th>Why</th></tr>'+d.ranking.slice(0,10).map(r=>`<tr data-b="${r.bus}" style="cursor:pointer"><td><span class="sw" style="background:${ramp(r.score)}"></span>${r.name}</td><td>${r.score.toFixed(2)}</td><td>${Array.isArray(r.reasons)?r.reasons.join('; '):(r.reasons||'')}</td></tr>`).join('');
  $('sitet').querySelectorAll('tr[data-b]').forEach(tr=>tr.onclick=()=>pickSite(+tr.dataset.b))}catch(e){msg(e.message)}}
 function pickSite(id){const b=NET.buses.features.find(f=>f.properties.id===id);if(!b)return;if(map&&mapReady&&NET.geo&&$('map').style.display!=='none')map.flyTo({center:b.geometry.coordinates,zoom:Math.max(map.getZoom(),8)});
  MODE=null;setMode('gen');genForm(b);$('ft').value=$('st').value;$('ft').onchange();}
