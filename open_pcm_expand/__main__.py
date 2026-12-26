@@ -1,7 +1,7 @@
 import os
 """Command line:
   python -m open_pcm_expand CASE_DIR OUT_DIR --year Y | --years Y1 Y2 ... [--mode foresight|rolling] [--basis B] [--pcm]
-  open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | info CASE [--json] | export-to-pcm RESULT OUT [--case CASE] [--year Y] | export-results CASE_OR_RESULT [--out F.xlsx] | doctor [--json] | runs [--json] | compare A B [--csv OUT] | dispatch RESULT [--year Y] [--hours N] | site CASE --tech solar|wind|thermal|bess
+  open-pcm-expand gui [--port N] | new FOLDER [--empty] | check CASE | info CASE [--json] | examples [--json] | examples --copy NAME DEST | export-to-pcm RESULT OUT [--case CASE] [--year Y] | export-results CASE_OR_RESULT [--out F.xlsx] | doctor [--json] | runs [--json] | compare A B [--csv OUT] | dispatch RESULT [--year Y] [--hours N] | site CASE --tech solar|wind|thermal|bess
   python -m open_pcm_expand two-stage STAGE1_CASE STAGE2_CASE OUT_DIR --years1 ... --years2 ... [--pcm-years ...]"""
 import argparse, json, os, shlex, subprocess, sys
 from .export import export_to_pcm
@@ -109,6 +109,26 @@ def main_new_check_export(cmd,argv):
     print(f"wrote {A.out}: {s['generators']} generators, {s['storage']} storage, {s['lines']} lines"+(f", skipped {s['skipped']}" if s['skipped'] else '')+f". Run: open-pcm {A.out} OUT --year Y")
     return 0
 
+def main_examples(argv):
+    import shutil
+    from .gui import example_names, EXAMPLES
+    a=argparse.ArgumentParser(prog='open-pcm-expand examples')
+    a.add_argument('--json',action='store_true',help='print the list as JSON')
+    a.add_argument('--copy',nargs=2,metavar=('NAME','DEST'),help='copy one bundled example to a new folder DEST')
+    A=a.parse_args(argv)
+    if A.copy:
+        name,dest=A.copy
+        if name not in example_names(): a.error(f'unknown example {name}; choose from: '+', '.join(example_names()))
+        if os.path.exists(dest): a.error(f'{dest} already exists')
+        shutil.copytree(str(EXAMPLES/name),dest)
+        print(f'copied {name} to {dest}. Next: open-pcm-expand check {dest}'); return 0
+    rows=[]
+    for n in example_names():
+        i=case_info(str(EXAMPLES/n)); rows.append({'name':n,'nodes':i['nodes'],'years':i['years'],'path':str(EXAMPLES/n)})
+    if A.json: print(json.dumps(rows,indent=2)); return 0
+    for r in rows: print(f"{r['name']}: {r['nodes']} nodes, years {', '.join(map(str,r['years']))}\n  {r['path']}")
+    return 0
+
 def new_case(folder,empty=False):
     import shutil
     from open_pcm import workbook
@@ -146,6 +166,7 @@ def main():
 def _main():
     if len(sys.argv)>1 and sys.argv[1]=='gui':
         from .gui import main as gui_main; return gui_main(sys.argv[2:])
+    if len(sys.argv)>1 and sys.argv[1]=='examples': return main_examples(sys.argv[2:])
     if len(sys.argv)>1 and sys.argv[1] in ('new','check','info','export-to-pcm','dispatch','export-results'): return main_new_check_export(sys.argv[1],sys.argv[2:])
     if len(sys.argv)>1 and sys.argv[1]=='doctor':
         a=argparse.ArgumentParser(prog='open-pcm-expand doctor',description='Check the installation. Exit 0 if no check FAILs, 1 otherwise.')
