@@ -298,6 +298,8 @@ def _sweep_worker(case, tech, scales):
 
 def start_sweep(body):
     p = resolve_case(body.get('case')); tech = body.get('tech')
+    n = len(case_problems(body.get('case')))
+    if n: raise ValueError(f'the case has {n} problem(s); fix them (see the table) and open it again before running')
     if tech not in ('solar', 'wind', 'thermal', 'bess'): raise ValueError('tech must be solar, wind, thermal or bess')
     sc = body.get('scales')
     if not isinstance(sc, list) or not 1 <= len(sc) <= 10 or any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or x <= 0 for x in sc): raise ValueError('scales must be 1 to 10 numbers above zero')

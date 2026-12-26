@@ -186,6 +186,9 @@ def test_check_table_blocks_run(server, tmp_path):
     assert pr and set(pr[0]) >= {'file', 'row', 'column', 'problem', 'fix'}
     with pytest.raises(urllib.error.HTTPError) as e: post(server + '/api/run', dict(case=str(d), years=[2027]))
     assert e.value.code == 400
+    with pytest.raises(urllib.error.HTTPError) as e: post(server + '/api/sweep', dict(case=str(d), tech='solar', scales=[1.0]))
+    assert e.value.code == 400 and 'problem' in e.value.read().decode()
+    assert get(server + '/api/sweep_status')['state'] != 'running'
     page = urllib.request.urlopen(server + '/').read().decode()
     assert 'id="chk" hidden' in page and 'style="display' not in page.split('id="chk"')[1][:40]
 

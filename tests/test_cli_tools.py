@@ -96,3 +96,9 @@ def test_run_precheck_blocks_bad_case(tmp_path):
 def test_run_skip_check_bypasses(tmp_path):
     f=_bad_case(tmp_path); out=tmp_path/'out'
     r=cli(f,str(out),'--year','2027','--skip-check'); assert 'Fix:' not in r.stdout
+
+def test_sweep_precheck_blocks_bad_case(tmp_path):
+    f=_bad_case(tmp_path); out=tmp_path/'out'
+    r=cli('sweep',f,'--tech','solar','--scales','1','--year','2027','--out',str(out)); assert r.returncode==1 and 'problem' in r.stdout and 'Fix:' in r.stdout
+    assert not out.exists()
+    r=cli('sweep',f,'--tech','solar','--scales','1','--year','2027','--out',str(out),'--skip-check'); assert 'Fix:' not in r.stdout
