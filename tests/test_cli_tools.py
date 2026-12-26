@@ -102,3 +102,11 @@ def test_sweep_precheck_blocks_bad_case(tmp_path):
     r=cli('sweep',f,'--tech','solar','--scales','1','--year','2027','--out',str(out)); assert r.returncode==1 and 'problem' in r.stdout and 'Fix:' in r.stdout
     assert not out.exists()
     r=cli('sweep',f,'--tech','solar','--scales','1','--year','2027','--out',str(out),'--skip-check'); assert 'Fix:' not in r.stdout
+
+
+def test_next_steps_quote_by_platform(monkeypatch):
+    from open_pcm_expand import __main__ as m
+    monkeypatch.setattr(m.sys, 'platform', 'linux')
+    assert "export-results 'my out'" in m.next_steps('my out')
+    monkeypatch.setattr(m.sys, 'platform', 'win32')
+    assert 'export-results "my out"' in m.next_steps('my out')
