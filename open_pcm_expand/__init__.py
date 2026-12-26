@@ -4,4 +4,4 @@ from .expand import (Case, rep_days, expand_year, expand, expand_rolling, rollin
                      hydro_plan, stress_days, cost_breakdown, compare_stages, two_stage, write_two_stage)
 from .engine import build, solve, carry_state, extract, default_threads
 __version__='0.4.1'
-from .api import run, ExpandResult, sweep
+from .api import run, ExpandResult, sweep, compare_plans
