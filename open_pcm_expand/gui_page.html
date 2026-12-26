@@ -19,7 +19,7 @@ aside{width:380px;overflow:auto;padding:10px;border-left:1px solid #d1d5db}table
 <script>
 const COL={solar:'#f59e0b',wind:'#0ea5e9',thermal:'#6b7280',bess:'#8b5cf6',hydro:'#2563eb',line:'#dc2626'};
 const col=t=>COL[t]||'#16a34a',$=i=>document.getElementById(i);
-let NET=null,RES=null,RUN=null,map=null,mapReady=false;
+let PEND=null,NET=null,RES=null,RUN=null,map=null,mapReady=false;
 const j=async(u,b)=>{const r=await fetch(u,b?{method:'POST',body:JSON.stringify(b)}:{});const d=await r.json();if(!r.ok)throw new Error(d.error);return d};
 const msg=t=>$('msg').textContent=t||'';
 const caseName=()=>$('path').value.trim()||$('ex').value;
@@ -27,7 +27,7 @@ async function init(){const e=await j('/api/examples');$('ex').innerHTML=e.examp
  $('legend').innerHTML=Object.keys(COL).map(t=>`<span class="sw" style="background:${COL[t]}"></span>${t} `).join('')+'<br>circle size = MW; dashed = new line';await load()}
 async function load(){try{msg();NET=await j('/api/network?case='+encodeURIComponent(caseName()));RES=null;RUN=null;$('exp').disabled=true;$('yr').max=0;draw()}catch(e){msg(e.message)}}
 async function run(){try{msg('running...');const ys=$('years').value.split(/[ ,]+/).filter(Boolean).map(Number);
- RES=await j('/api/run',{case:caseName(),years:ys.length?ys:null});RUN=RES.run;$('yr').max=RES.years.length-1;$('yr').value=RES.years.length-1;$('exp').disabled=false;msg();$('sum').textContent=RES.summary;draw()}catch(e){msg(e.message)}}
+ RES=await j('/api/run',{case:caseName(),years:ys.length?ys:null});RUN=RES.run;$('yr').max=RES.years.length-1;$('yr').value=RES.years.length-1;$('exp').disabled=false;msg();$('sum').innerHTML=RES.summary+' Results: <code>'+RES.out.split('/').pop()+'</code> <button id="cp">Copy path</button>';$('cp').onclick=()=>{navigator.clipboard.writeText(RES.out);$('cp').textContent='Copied'};draw()}catch(e){msg(e.message)}}
 async function exp(){try{const s=await j('/api/export',{run:RUN});msg(`exported to ${s.out}: ${s.generators} generators, ${s.lines} lines`)}catch(e){msg(e.message)}}
 const sel=()=>RES?RES.years[+$('yr').value]:null;
 function visible(){const y=sel();if(!RES)return{g:[],l:[],t:[]};const f=x=>x.properties.year<=y;
@@ -49,16 +49,16 @@ function svg(v){$('map').style.display='none';const s=$('svg');s.style.display='
  s.innerHTML=o}
 function gl(v){$('svg').style.display='none';$('map').style.display='block';const fc=f=>({type:'FeatureCollection',features:f});
  const set=()=>{const S=(id,d)=>map.getSource(id).setData(d);S('lines',NET.lines);S('cand',NET.candidate_lines);S('buses',NET.buses);S('nl',fc(v.l));S('gens',fc(v.g))};
- if(map){set();return}
+ PEND=set;if(map){if(mapReady)set();return}
  const c=NET.buses.features.map(f=>f.geometry.coordinates);const b=c.reduce((a,p)=>[[Math.min(a[0][0],p[0]),Math.min(a[0][1],p[1])],[Math.max(a[1][0],p[0]),Math.max(a[1][1],p[1])]],[[c[0][0],c[0][1]],[c[0][0],c[0][1]]]);
  map=new maplibregl.Map({container:'map',style:{version:8,sources:{o:{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,maxzoom:19,attribution:'(c) OpenStreetMap contributors'}},layers:[{id:'o',type:'raster',source:'o'}]},bounds:b,fitBoundsOptions:{padding:80}});
  map.on('error',e=>{if(!mapReady&&e.error&&/Failed|Network/i.test(String(e.error.message))){/* tiles missing: the network still draws on a blank background */}});
- map.on('load',()=>{mapReady=true;const E={type:'FeatureCollection',features:[]};['lines','cand','buses','nl','gens'].forEach(i=>map.addSource(i,{type:'geojson',data:E}));
+ map.on('load',()=>{map.resize();mapReady=true;const E={type:'FeatureCollection',features:[]};['lines','cand','buses','nl','gens'].forEach(i=>map.addSource(i,{type:'geojson',data:E}));
   map.addLayer({id:'lines',type:'line',source:'lines',paint:{'line-color':'#64748b','line-width':2}});
   map.addLayer({id:'cand',type:'line',source:'cand',paint:{'line-color':'#9ca3af','line-width':1,'line-dasharray':[1,3]}});
   map.addLayer({id:'nl',type:'line',source:'nl',paint:{'line-color':'#dc2626','line-width':3,'line-dasharray':[2,1.5]}});
   map.addLayer({id:'buses',type:'circle',source:'buses',paint:{'circle-radius':6,'circle-color':'#111'}});
   map.addLayer({id:'gens',type:'circle',source:'gens',paint:{'circle-radius':['+',4,['*',.5,['sqrt',['get','MW']]]],'circle-opacity':.75,'circle-color':['match',['get','type'],'solar',COL.solar,'wind',COL.wind,'thermal',COL.thermal,'bess',COL.bess,'hydro',COL.hydro,'#16a34a']}});
-  map.on('click','gens',e=>new maplibregl.Popup().setLngLat(e.lngLat).setText(e.features[0].properties.name+' '+e.features[0].properties.MW+' MW').addTo(map));set()})}
+  map.on('click','gens',e=>new maplibregl.Popup().setLngLat(e.lngLat).setText(e.features[0].properties.name+' '+e.features[0].properties.MW+' MW').addTo(map));PEND()})}
 $('run').onclick=run;$('exp').onclick=exp;$('yr').oninput=draw;$('ex').onchange=()=>{$('path').value='';load()};$('path').onchange=load;init();
 </script></body></html>
